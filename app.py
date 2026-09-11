@@ -19,6 +19,9 @@ from services.room_manager import RoomManager, MonitoredRoom
 from services.scheduler_service import SchedulerService
 from services.cookie_health import CookieHealthService, COOKIE_HEALTH_TICK_INTERVAL
 from api.rooms import init_rooms_api
+from api.mini_program import init_mini_program_api
+from api.mp_admin import init_mp_admin_api
+from api.dynamics import init_dynamics_api
 from utils.logger import get_logger
 from utils.status_display import StatusDisplay
 
@@ -132,8 +135,10 @@ def is_authenticated():
     return session.get('authenticated') is True
 
 
-def get_safe_next(default='/'):
-    """只允许站内跳转，避免登录后开放重定向。"""
+def get_safe_next(default=None):
+    """只允许站内跳转，避免登录后开放重定向。默认进后台首页（隐蔽前缀）。"""
+    if default is None:
+        default = ADMIN_URL_PREFIX
     next_url = request.args.get('next') or request.form.get('next') or default
     parsed = urlparse(next_url)
     if parsed.netloc or parsed.scheme or not next_url.startswith('/'):
@@ -154,11 +159,15 @@ def login():
         username_ok = secrets.compare_digest(username, config.AUTH_USERNAME)
         password_ok = secrets.compare_digest(password, config.AUTH_PASSWORD)
         if username_ok and password_ok:
+            # 登录成功统一进后台首页（隐蔽前缀）；不跟随 open redirect
             session.clear()
             session.permanent = True
             session['authenticated'] = True
             session['username'] = username
-            return redirect(get_safe_next())
+            next_path = get_safe_next()
+            if next_path and next_path.startswith(ADMIN_URL_PREFIX):
+                return redirect(next_path)
+            return redirect(url_for('index'))
         error = '账号或密码错误'
 
     return render_template('login.html', error=error, next_url=get_safe_next())
@@ -183,6 +192,7 @@ def healthz():
     return jsonify({'status': 'ok'})
 
 
+
 # 静态文件路由
 @app.route('/level_img/<path:filename>')
 def serve_level_img(filename):
@@ -196,31 +206,49 @@ def serve_fansclub_img(filename):
     return send_from_directory('data/fansclub_img', filename)
 
 
-@app.route('/')
+# 后台入口隐蔽化：管理面板挂到隐蔽前缀下（.env 的 ADMIN_URL_PREFIX 可改），
+# 根路径不暴露任何面板痕迹。登录页保留 /login（隐蔽前缀下的页面未登录会被
+# before_request 重定向到 /login，泄露其存在性的面极小且登录仍需密码）。
+ADMIN_URL_PREFIX = os.getenv('ADMIN_URL_PREFIX', '/admin-7x9k2')
+
+
+@app.route(ADMIN_URL_PREFIX)
 def index():
     """首页 - 房间列表"""
-    return render_template('index.html')
+    return render_template('index.html', admin_prefix=ADMIN_URL_PREFIX)
 
 
-@app.route('/room/<live_id>')
+@app.route(ADMIN_URL_PREFIX + '/room/<live_id>')
 def room_detail(live_id):
     """房间详情页"""
     room = data_service.get_live_room(live_id)
     if not room:
         return "房间不存在", 404
-    return render_template('room.html', live_id=live_id)
+    return render_template('room.html', live_id=live_id, admin_prefix=ADMIN_URL_PREFIX)
 
 
-@app.route('/stats')
+@app.route(ADMIN_URL_PREFIX + '/stats')
 def stats_page():
     """数据统计页"""
-    return render_template('stats.html')
+    return render_template('stats.html', admin_prefix=ADMIN_URL_PREFIX)
 
 
-@app.route('/history')
+@app.route(ADMIN_URL_PREFIX + '/history')
 def history_page():
     """历史数据页"""
-    return render_template('history.html')
+    return render_template('history.html', admin_prefix=ADMIN_URL_PREFIX)
+
+
+@app.route(ADMIN_URL_PREFIX + '/mp-users')
+def mp_users_page():
+    """微信小程序用户管理页"""
+    return render_template('mp_users.html', admin_prefix=ADMIN_URL_PREFIX)
+
+
+@app.route('/')
+def root_guard():
+    """根路径不暴露管理面板：返回 404。"""
+    return jsonify({'error': 'not found'}), 404
 
 
 @app.route('/api/proxy', methods=['GET'])
@@ -264,10 +292,14 @@ def update_proxy_config():
 def get_douyin_cookie_config():
     """获取 Cookie 配置状态与健康状态，不返回 Cookie 明文。"""
     cookie = config.DOUYIN_COOKIE or ''
+    health = cookie_health_service.snapshot()
+    # 进程启动后从未测活过时自动补一次，避免面板显示"未知"仍需手动点击测活
+    if cookie and health.get('status') == 'unknown' and not health.get('last_check_time'):
+        health = cookie_health_service.run_probe(trigger='auto')
     return jsonify({
         'configured': bool(cookie),
         'length': len(cookie),
-        'health': cookie_health_service.snapshot()
+        'health': health
     })
 
 
@@ -282,6 +314,11 @@ def update_douyin_cookie_config():
         return jsonify({'error': 'Cookie 过长'}), 400
 
     config.DOUYIN_COOKIE = cookie
+    # 写入 Cookie 文件：docker restart 不重读 .env，以此文件兜底防丢失
+    try:
+        (config.BASE_DIR / 'data' / 'douyin_cookie.txt').write_text(cookie, encoding='utf-8')
+    except Exception as _e:
+        logger.warning(f"写入 douyin_cookie.txt 失败: {_e}")
     persisted = True
     persist_error = None
     try:
@@ -421,6 +458,41 @@ def initialize_once_async():
 rooms_bp = init_rooms_api(data_service, room_manager, socketio)
 app.register_blueprint(rooms_bp)
 
+# 注册微信小程序接口蓝图
+mini_bp = init_mini_program_api(data_service, room_manager)
+app.register_blueprint(mini_bp)
+
+# 启动连麦检测轮询（enter 接口 linker_map，25s 间隔）
+try:
+    from services.behavior_watch import start_linkmic_poller
+    start_linkmic_poller(data_service)
+except Exception as _e:
+    logger.warning(f'连麦轮询启动失败: {_e}')
+
+# 启动作品更新检测轮询（新作品 -> 订阅消息推送）
+try:
+    from services.work_watch import start_work_watch_poller
+    start_work_watch_poller(data_service)
+except Exception as _e:
+    logger.warning(f'作品更新轮询启动失败: {_e}')
+
+# 注册小程序动态页数据源（微博/抖音作品）蓝图
+try:
+    app.register_blueprint(init_dynamics_api(data_service, room_manager))
+except Exception as _e:
+    logger.warning(f'动态接口注册失败: {_e}')
+
+# 注册小程序用户管理（Web 管理面板）蓝图
+app.register_blueprint(init_mp_admin_api(data_service))
+
+
+@app.after_request
+def fansclub_cors(resp):
+    """粉丝团查询接口（自用 HTML 页）跨域头：页面可放置于任意位置使用。"""
+    if request.path.startswith('/api/fansclub/'):
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+    return resp
+
 
 @app.before_request
 def initialize():
@@ -428,16 +500,27 @@ def initialize():
     if request.endpoint == 'healthz':
         return None
 
+    # 根路径在任何鉴权判断之前直接 404：不泄露「这里有个后台」的信号
+    if request.path == '/':
+        return jsonify({'error': 'not found'}), 404
+
     initialize_once_async()
 
     if not config.AUTH_REQUIRED or is_authenticated():
         return None
 
-    allowed_endpoints = {'login', 'static', 'favicon'}
+    allowed_endpoints = {'login', 'static', 'favicon', 'serve_level_img', 'serve_fansclub_img'}
     if request.endpoint in allowed_endpoints:
         return None
 
     if request.method == 'OPTIONS':
+        return None
+
+    # 微信小程序公开接口（自带签名，无需 web 登录）
+    if request.path.startswith('/api/mini-program/') or request.path.startswith('/api/fansclub/') or request.path in (
+        '/api/ping', '/api/get_openid', '/api/bootstrap',
+        '/api/status', '/api/history',
+    ):
         return None
 
     if request.path.startswith('/api/'):
@@ -469,6 +552,19 @@ if __name__ == '__main__':
 
         # 启动调度服务
         scheduler_service.start()
+
+        # 启动自动测活：已配置 Cookie 时进程启动后立即探测一次，
+        # 避免面板在首个调度 tick（最长 5 分钟）前一直显示"未知"
+        def _startup_cookie_probe():
+            try:
+                import time as _time
+                _time.sleep(5)
+                if config.DOUYIN_COOKIE and cookie_health_service.snapshot().get('status') == 'unknown':
+                    cookie_health_service.run_probe(trigger='startup')
+            except Exception as _e:
+                logger.warning(f'启动自动测活失败: {_e}')
+
+        threading.Thread(target=_startup_cookie_probe, daemon=True, name='cookie-health-startup').start()
 
         # 启动终端状态面板
         start_status_display()

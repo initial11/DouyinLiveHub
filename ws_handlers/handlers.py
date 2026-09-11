@@ -3,6 +3,9 @@ WebSocket处理器
 扩展核心抓取类，添加数据库存储和Socket.IO推送
 """
 import gzip
+import json
+import os
+import re
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -12,9 +15,30 @@ import websocket
 if TYPE_CHECKING:
     from services.room_manager import MonitoredRoom
 
-from protobuf.douyin import PushFrame, Response, ChatMessage, GiftMessage, LikeMessage, RoomUserSeqMessage, ControlMessage
+from protobuf.douyin import PushFrame, Response, ChatMessage, GiftMessage, LikeMessage, RoomUserSeqMessage, ControlMessage, ScreenChatMessage, PrivilegeScreenChatMessage, User, RoomStatsMessage
+
+# 飘屏弹幕存档（醒目留言/特权弹幕，独立于普通弹幕统计）
+_SCREEN_CHAT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'screen_chats.json')
+_SCREEN_CHAT_LOCK = threading.Lock()
 from utils.logger import get_logger
+from crawler.fetcher import _load_room_id_cache
 import config
+
+
+def _honor_of(user):
+    """官方当前荣誉等级图标 URL（转生用户平台自动下发新形态；无则 None）。"""
+    try:
+        urls = user.pay_grade.new_im_icon_with_level.url_list_list or []
+        return urls[0] or None
+    except Exception:
+        return None
+
+
+def _sec_of(user):
+    try:
+        return (getattr(user, 'sec_uid', '') or '').strip() or None
+    except Exception:
+        return None
 
 
 def parse_formatted_number(value):
@@ -102,6 +126,12 @@ class WebDouyinLiveFetcher:
         self.current_viewer_count = 0  # 当前观看人数（用于计算峰值）
         self.max_viewer_count = 0  # 峰值观看人数
         self.anchor_name = None  # 主播名称
+        # 连麦/未知 WS 消息观测的频控表（method -> 上次记录时间戳）
+        self._link_obs_last = {}
+        self._unknown_obs_last = {}
+        # 连麦在麦检测：被监控用户 uid 活跃集 + PK 状态时间戳
+        self._linkmic_active = set()
+        self._pk_seen_at = 0.0
 
         # Cookie 被动测活信号（内存时间戳，不入库）
         self.ws_open_time = None    # WebSocket 连接建立时间
@@ -199,12 +229,32 @@ class WebDouyinLiveFetcher:
                             self._handle_stats_message(RoomUserSeqMessage().parse(msg.payload))
                         elif method == 'WebcastControlMessage':
                             self._handle_control_message(ControlMessage().parse(msg.payload))
+                        elif method == 'WebcastScreenChatMessage':
+                            try:
+                                self._handle_screen_chat(ScreenChatMessage().parse(msg.payload), '飘屏弹幕')
+                            except Exception as e:
+                                self._dump_screen_payload('ScreenChat', msg.payload, e)
+                        elif method == 'WebcastPrivilegeScreenChatMessage':
+                            try:
+                                self._handle_screen_chat(PrivilegeScreenChatMessage().parse(msg.payload), '特权飘屏')
+                            except Exception as e:
+                                self._dump_screen_payload('PrivilegeScreen', msg.payload, e)
+                        elif method == 'WebcastRoomStatsMessage':
+                            self._handle_room_stats(RoomStatsMessage().parse(msg.payload))
+                        elif 'link' in method.lower():
+                            # 连麦检测改走 WS 消息流：enter linker_map 已被抖音
+                            # 降级清空（2026-09-08 实测），长连接推送不受风控影响
+                            self._handle_link_message(method, msg.payload)
+                        else:
+                            self._observe_unknown_method(method, msg.payload)
                     except Exception as e:
                         self.log.error(f"处理消息出错 [method={method}]: {e}")
         except Exception as e:
             self.log.error(f"解析消息出错: {e}")
 
     def _handle_chat_message(self, chat_msg):
+
+        # 弹幕全量推送已移除：弹幕提醒由行为监控定向触发
         """处理聊天消息"""
         self.last_chat_time = time.time()
         user = chat_msg.user.nick_name
@@ -217,6 +267,18 @@ class WebDouyinLiveFetcher:
             user_id = f"anon_{user}_{level}"
         else:
             user_id = raw_id
+
+        # 行为监控：被监控用户发送弹幕——每场仅首次记录/推送，后续累计到下播总结
+        try:
+            from services.behavior_watch import should_notify_first_chat, record_session_chat, maybe_notify
+            _first = should_notify_first_chat(self.live_id, self.current_session_id, user_id, user)
+            record_session_chat(self.live_id, self.current_session_id, user_id, user,
+                                time.strftime('%H:%M:%S'), str(content)[:50])
+            if _first:
+                maybe_notify('chat', user, user_id, self.live_id,
+                             self.anchor_name, detail=str(content)[:20])
+        except Exception:
+            pass
 
         # 提取用户额外信息
         fans_club_level = 0
@@ -271,7 +333,10 @@ class WebDouyinLiveFetcher:
             following_count=following_count,
             age_range=age_range,
             fans_club_level=fans_club_level
-        )
+        ,
+            honor_icon=_honor_of(chat_msg.user),
+            user_sec_uid=_sec_of(chat_msg.user)
+)
 
         # 通过Socket.IO推送到前端
         message_data = {
@@ -289,7 +354,102 @@ class WebDouyinLiveFetcher:
         self.socketio.emit(f'room_{self.live_id}', message_data, room=f'room_{self.live_id}')
         self.log.debug(f"发送弹幕消息: {user}: {content}")
 
+    # ============ 飘屏弹幕识别 ============
+    def _dump_screen_payload(self, label, payload, err):
+        """飘屏消息解析失败时落盘原始 payload（decode_raw 分析用），每房间限 3 个。"""
+        try:
+            key = '_screen_dump_' + label
+            n = getattr(self, key, 0)
+            if n >= 3:
+                return
+            setattr(self, key, n + 1)
+            import os as _os
+            d = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'data', 'linkmic_samples')
+            _os.makedirs(d, exist_ok=True)
+            fp = _os.path.join(d, 'screenfail_%s_%s_%d.bin' % (label, self.live_id, int(time.time())))
+            with open(fp, 'wb') as f:
+                f.write(payload)
+            self.log.warning(f'[{label}] 解析失败已落盘 {fp} ({len(payload)}B): {err}')
+        except Exception:
+            pass
+
+    def _handle_screen_chat(self, msg, label):
+        """飘屏弹幕（醒目留言/特权弹幕）：识别 + 日志 + 存档，不进普通弹幕统计。
+
+        身份一律取数字 id_str（与普通弹幕一致）：入库 user_id 列只有 50 位
+        （sec_uid ~56 位会超长插入失败），行为监控 match_user 也只认数字 uid。
+        """
+        try:
+            u = getattr(msg, 'user', None)
+            if u is None or not (getattr(u, 'nick_name', '') or getattr(u, 'sec_uid', '')):
+                raw = getattr(msg, 'user_info', b'') or b''
+                if raw:
+                    u = User().parse(raw)
+            name = (getattr(u, 'nick_name', '') or '').strip() if u else ''
+            sec = (getattr(u, 'sec_uid', '') or '').strip() if u else ''
+            raw_id = (getattr(u, 'id_str', '') or '') if u else ''
+            if not raw_id:
+                raw_id = str(getattr(u, 'id', '') or '') if u else ''
+            if raw_id in ('0', '111111'):
+                raw_id = 'anon_%s_%s' % (name or 'user', (getattr(getattr(u, 'pay_grade', None), 'level', 0) or 0) if u else 0)
+            content = (getattr(msg, 'content', '') or '').strip()
+            now = int(time.time())
+            self.log.info('[%s] 房间=%s(%s) %s: %s sec_uid=%s' % (
+                label, self.live_id, self.anchor_name, name or '?', content[:60], sec or '-'))
+            try:
+                if self.current_session_id and content:
+                    self.manager.data_service.save_chat_message(
+                        self.live_id,
+                        live_session_id=self.current_session_id,
+                        anchor_name=self.anchor_name,
+                        user_id=raw_id or ('screen_' + str(now)),
+                        user_name=name or '匿名用户',
+                        content=content,
+                        is_gift_user=False,
+                        message_type='screen' if label == '飘屏弹幕' else 'privilege',
+                    )
+            except Exception as e:
+                self.log.warning(f'飘屏弹幕入库失败: {e}')
+            try:
+                from services.behavior_watch import should_notify_first_chat, record_session_chat, maybe_notify
+                if raw_id and self.current_session_id:
+                    _first = should_notify_first_chat(self.live_id, self.current_session_id, raw_id, name)
+                    record_session_chat(self.live_id, self.current_session_id, raw_id, name,
+                                        time.strftime('%H:%M:%S'), str(content)[:50])
+                    if _first:
+                        maybe_notify('chat', name, raw_id, self.live_id,
+                                     self.anchor_name, detail=('【特权飘屏】' if label == '特权飘屏' else '【飘屏】') + content[:20])
+            except Exception:
+                pass
+            with _SCREEN_CHAT_LOCK:
+                try:
+                    with open(_SCREEN_CHAT_PATH, encoding='utf-8') as f:
+                        store = json.load(f)
+                    if not isinstance(store, list):
+                        store = []
+                except Exception:
+                    store = []
+                store.append({
+                    'label': label,
+                    'user': name,
+                    'sec_uid': sec,
+                    'content': content[:200],
+                    'live_id': self.live_id,
+                    'anchor': self.anchor_name,
+                    'ts': now,
+                })
+                if len(store) > 500:
+                    store = store[-500:]
+                tmp = _SCREEN_CHAT_PATH + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(store, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, _SCREEN_CHAT_PATH)
+        except Exception as e:
+            self.log.debug(f'飘屏弹幕解析失败: {e}')
+
     def _handle_gift_message(self, gift_msg):
+
+        # 礼物全量推送已移除：礼物提醒由行为监控定向触发
         """处理礼物消息
 
         礼物推送机制：
@@ -319,6 +479,23 @@ class WebDouyinLiveFetcher:
             user_id = f"anon_{user}_{level}"
         else:
             user_id = raw_id
+
+        # 行为监控：被监控用户送出礼物——每场仅首次记录/推送，后续累计到下播总结
+        try:
+            from services.behavior_watch import should_notify_first_gift, maybe_notify
+            gift_qty = 1
+            try:
+                repeat = getattr(gift_msg, 'repeat_count', 1) or 1
+                group = getattr(gift_msg, 'group_count', 1) or 1
+                gift_qty = int(repeat) * int(group)
+            except Exception:
+                gift_qty = 1
+            if should_notify_first_gift(self.live_id, self.current_session_id, user_id, user):
+                maybe_notify('gift', user, user_id, self.live_id,
+                             self.anchor_name,
+                             detail='【{}×{}】累计{}钻'.format(gift_name, gift_qty, gift_price * gift_qty))
+        except Exception:
+            pass
 
         # 提取用户额外信息
         fans_club_level = 0
@@ -475,7 +652,10 @@ class WebDouyinLiveFetcher:
                     following_count=following_count,
                     age_range=age_range,
                     fans_club_level=fans_club_level
-                )
+                ,
+                    honor_icon=_honor_of(gift_msg.user),
+                    user_sec_uid=_sec_of(gift_msg.user)
+)
 
                 # 更新场次统计
                 if self.current_session_id:
@@ -555,7 +735,10 @@ class WebDouyinLiveFetcher:
                 following_count=following_count,
                 age_range=age_range,
                 fans_club_level=fans_club_level
-            )
+            ,
+                honor_icon=_honor_of(gift_msg.user),
+                user_sec_uid=_sec_of(gift_msg.user)
+)
 
             data_service.save_gift_message(
                 self.live_id,
@@ -625,7 +808,10 @@ class WebDouyinLiveFetcher:
             following_count=following_count,
             age_range=age_range,
             fans_club_level=fans_club_level
-        )
+        ,
+            honor_icon=_honor_of(gift_msg.user),
+            user_sec_uid=_sec_of(gift_msg.user)
+)
 
         data_service.save_gift_message(
             self.live_id,
@@ -690,26 +876,23 @@ class WebDouyinLiveFetcher:
 
     @staticmethod
     def _apply_like_delta(stats: dict, count: int, total: int) -> int:
-        """更新 stats 中的点赞基线/累计字段，返回本次「监控期间真实增量」。
+        """更新 stats 点赞字段，返回本次「监控期间真实增量」（用于用户贡献归属等增量场景）。
 
         语义：
-        - 首条带 total>0 的消息：建立基线，real_delta=0（不入账，避免把开播以来的存量算进监控期）。
-        - 后续消息：real_delta = max(0, total - last_seen)，并把 stats[total_like_count]
-          刷新为 last_seen - baseline（监控期内的真实涨幅）。
-        - 平台没给 total（total<=0）且 count>0 时：兜底用 count 增量。
+        - 平台给了 total>0：stats[total_like_count] 直接取平台上报的直播间累计总数
+          （与直播间页面显示一致），real_delta = max(0, total - last_seen)。
+        - 平台没给 total（total<=0）且 count>0：兜底累计 count。
         """
         if total > 0:
-            baseline = stats.get('like_baseline_total')
-            if baseline is None:
-                stats['like_baseline_total'] = total
+            last_seen = stats.get('like_last_seen_total')
+            if last_seen is None:
+                # 首条消息：只建立水位，不计增量
                 stats['like_last_seen_total'] = total
-                stats['total_like_count'] = 0
+                stats['total_like_count'] = total
                 return 0
-            last_seen = stats.get('like_last_seen_total') or baseline
             real_delta = max(0, total - last_seen)
-            new_last_seen = max(last_seen, total)
-            stats['like_last_seen_total'] = new_last_seen
-            stats['total_like_count'] = max(0, new_last_seen - baseline)
+            stats['like_last_seen_total'] = max(last_seen, total)
+            stats['total_like_count'] = max(last_seen, total)
             return real_delta
         if count > 0:
             stats['total_like_count'] = int(stats.get('total_like_count') or 0) + count
@@ -717,7 +900,7 @@ class WebDouyinLiveFetcher:
         return 0
 
     def _handle_like_message(self, like_msg):
-        """处理点赞消息：用 platform total 差值入账「监控期间增量」，按 count 归属用户。"""
+        """处理点赞消息：用 platform total 差值入账「监控期间增量」，按 count 归属用户�����"""
         user = like_msg.user.nick_name
         level = like_msg.user.pay_grade.level if hasattr(like_msg.user, 'pay_grade') else 0
 
@@ -767,14 +950,29 @@ class WebDouyinLiveFetcher:
                 user_avatar=avatar,
                 user_level=level,
                 fans_club_level=fans_club_level
-            )
+            ,
+                honor_icon=_honor_of(like_msg.user),
+                user_sec_uid=_sec_of(like_msg.user)
+)
 
-        # session 用监控期间真实增量入账
-        if self.current_session_id and real_delta > 0:
-            data_service.increment_session_stats(
-                self.current_session_id,
-                like_count_delta=real_delta
-            )
+        # 场次点赞数：平台给了 total 时直接覆盖为直播间真实总数（与直播间页面显示一致），
+        # 5s 节流写库（比逐条 increment 写入更少）；平台没给 total 才兜底按增量累计
+        if self.current_session_id:
+            if total > 0:
+                now = time.time()
+                if (int(total) != int(stats.get('like_total_written') or -1)
+                        and now - (stats.get('like_total_write_ts') or 0) >= 5):
+                    try:
+                        data_service.set_session_like_total(self.current_session_id, total)
+                        stats['like_total_written'] = int(total)
+                        stats['like_total_write_ts'] = now
+                    except Exception as e:
+                        self.log.debug(f"覆盖场次点赞总数失败: {e}")
+            elif real_delta > 0:
+                data_service.increment_session_stats(
+                    self.current_session_id,
+                    like_count_delta=real_delta
+                )
 
         if real_delta <= 0 and count <= 0:
             return
@@ -804,6 +1002,25 @@ class WebDouyinLiveFetcher:
             'current_session': current_session_data,
             'like_rank_list': self.monitored_room.get_like_rank(100),
         }, room=f'room_{self.live_id}')
+
+    def _handle_room_stats(self, stats):
+        """RoomStats 在线人数：与 RoomUserSeq 双源并轨，峰值取两源最大（精确整数 total）。"""
+        try:
+            current = stats.total
+            if current and current > 0:
+                self.monitored_room.stats['current_user_count'] = current
+                self.monitored_room.last_stats['current_user_count'] = current
+                self.current_viewer_count = current
+                if current > self.max_viewer_count:
+                    self.max_viewer_count = current
+                    if self.current_session_id:
+                        data_service = self.monitored_room.manager.data_service
+                        data_service.update_session_stats(
+                            self.current_session_id,
+                            peak_viewer_count=self.max_viewer_count
+                        )
+        except Exception:
+            pass
 
     def _handle_stats_message(self, stats_msg):
         """处理统计消息"""
@@ -886,6 +1103,38 @@ class WebDouyinLiveFetcher:
         if self.current_session_id:
             data_service = self.monitored_room.manager.data_service
             session_id = self.current_session_id
+            # 下播粉丝数：用于计算本场新增粉丝（下播 - 开播）
+            try:
+                from api.dynamics import get_anchor_follower_count
+                _fol = get_anchor_follower_count(self.live_id)
+                if _fol:
+                    data_service.update_session_follower_end(session_id, _fol)
+            except Exception as _e:
+                self.log.warning(f"获取下播粉丝数失败: {_e}")
+            # 场次终值快照：统计每 60s 落一拍，最后一段（最长 1 分钟）的
+            # 累计观看/点赞会丢失（实测比第三方平台少 ~1%）。WS 断开时内存里
+            # 仍有最新累计值，这里补拍一拍最终快照，终值即完整。
+            try:
+                _st = self.monitored_room.stats
+                data_service.save_room_stats(
+                    self.live_id,
+                    anchor_name=self.anchor_name or getattr(self.monitored_room, 'anchor_name', None),
+                    current_user_count=_st.get('current_user_count', 0),
+                    total_user_count=_st.get('total_user_count', 0),
+                    total_like_count=_st.get('total_like_count', 0),
+                    total_income=_st.get('total_income', 0),
+                    contributor_count=_st.get('contributor_count', 0),
+                )
+            except Exception as _e:
+                self.log.debug(f"场次终值快照补拍失败: {_e}")
+            try:
+                from services.behavior_watch import flush_session_gifts, flush_session_chats
+                _g = flush_session_gifts(self.live_id, session_id, self.anchor_name)
+                _c = flush_session_chats(self.live_id, session_id, self.anchor_name)
+                if _g or _c:
+                    self.log.info(f"检测总结已记录: 礼物 {_g} 人, 弹幕总结 {_c} 人")
+            except Exception as _e:
+                self.log.warning(f"检测总结失败: {_e}")
             success = data_service.end_live_session(
                 session_id,
                 peak_viewer_count=self.max_viewer_count
@@ -956,11 +1205,22 @@ class WebDouyinLiveFetcher:
             anchor_name = anchor_info.get('anchor_name')
             if anchor_name or anchor_info.get('anchor_id'):
                 data_service = self.monitored_room.manager.data_service
-                data_service.update_live_room(
-                    self.live_id,
-                    anchor_name=anchor_name,
-                    anchor_id=anchor_info.get('anchor_id')
-                )
+                # 头像：优先走用户资料接口（enter 的 avatar_thumb 经常缺失且可能过期），
+                # 每次连上刷新一次，保证主播换头像后下次开播即同步；
+                # 都拿不到时保留库中旧值，不覆盖为 NULL
+                avatar_url = anchor_info.get('avatar_url')
+                try:
+                    from api.dynamics import get_anchor_avatar
+                    avatar_url = get_anchor_avatar(self.live_id) or avatar_url
+                except Exception:
+                    pass
+                room_updates = {
+                    'anchor_name': anchor_name,
+                    'anchor_id': anchor_info.get('anchor_id'),
+                }
+                if avatar_url:
+                    room_updates['avatar_url'] = avatar_url
+                data_service.update_live_room(self.live_id, **room_updates)
 
                 # 更新 MonitoredRoom 的 anchor_name
                 self.monitored_room.anchor_name = anchor_name
@@ -1014,19 +1274,52 @@ class WebDouyinLiveFetcher:
 
             # 重置本场点赞基线，避免遗留上一场的累计值
             self.monitored_room.stats['total_like_count'] = 0
-            self.monitored_room.stats['like_baseline_total'] = None
             self.monitored_room.stats['like_last_seen_total'] = None
+            self.monitored_room.stats.pop('like_total_written', None)
+            self.monitored_room.stats.pop('like_total_write_ts', None)
 
+            # 开播粉丝数：enter 接口的 user 对象不含粉丝数，last_follower_count
+            # 通常为 None，此时兜底走用户资料接口实时获取
+            fol_start = getattr(self._fetcher, 'last_follower_count', None)
+            if not fol_start:
+                try:
+                    from api.dynamics import get_anchor_follower_count
+                    fol_start = get_anchor_follower_count(self.live_id)
+                except Exception as _e:
+                    self.log.warning(f"获取开播粉丝数失败: {_e}")
+                    fol_start = None
+
+            # 开播记录时间口径：优先取轮询「检测到开播」的时刻（早于 WS 建立
+            # 几百毫秒到数秒不等），与竞品显示口径一致；取不到再落到当前时刻
+            detected_at = getattr(self.monitored_room, 'detected_live_at', None)
             new_session = data_service.create_live_session(
                 self.live_id,
                 anchor_name=self.anchor_name,
-                status='live'
+                status='live',
+                follower_count_start=fol_start,
+                **({'start_time': detected_at} if detected_at else {})
             )
+            if detected_at and new_session:
+                self.log.info(f"场次开播时间采用检测命中时刻: {detected_at.strftime('%H:%M:%S')}")
             if new_session:
                 self.current_session_id = new_session.id
                 self.current_viewer_count = 0
                 self.max_viewer_count = 0
                 self.log.info(f"创建新直播场次: session_id={self.current_session_id}")
+
+                # 开播通知：走「启动即连 WS」路径（容器重启后恢复监控、面板手动启动等）
+                # 时也会新建场次，但该路径不经过轮询检测的 notify 分支——黑白 09-05
+                # 14:48 开播无推送即此漏洞。这里补发开播通知；轮询路径检测到开播
+                # 会先发通知再连 WS，届时此处已有进行中场次走「继续现有场次」分支，
+                # 不会重复发。
+                try:
+                    from api.mini_program import notify_event
+                    anchor = self.anchor_name or self.live_id
+                    title = getattr(self._fetcher, 'last_room_title', None)
+                    notify_event('live', streamer_name=anchor, streamer_id=self.live_id, title=title)
+                    self.log.info(f"开播通知已触发（场次 {self.current_session_id}）")
+                except Exception as _e:
+                    self.log.warning(f"开播通知发送失败: {_e}")
 
         # 更新直播间状态
         data_service.update_live_room_status(self.live_id, 'monitoring')
@@ -1039,6 +1332,141 @@ class WebDouyinLiveFetcher:
             self.log.warning(f"抖音服务器暂时无响应 (502)，将在重连间隔后自动重试")
         else:
             self.log.error(f"WebSocket错误: {error}")
+
+    def _handle_link_message(self, method, payload):
+        """连麦类 WS 消息处理（WS 消息流连麦检测）。
+
+        enter 的 linker_map 已被抖音降级清空（2026-09-08 实测），连麦检测
+        数据源改走 WS 长连接：WebcastLinkmicPlayModeUpdateScoreMessage 全量
+        携带 linker_<uid>_<room> 列表（含昵称），对比集合变化即上/下麦事件。
+        其余 Link 类消息保留 30s 频控采样观测。"""
+        try:
+            data = bytes(payload)
+            now = time.time()
+            if now - self._link_obs_last.get(method, 0) >= 30:
+                self._link_obs_last[method] = now
+                head = data[:48].hex()
+                text = data[:600].decode('utf-8', errors='ignore')
+                text = re.sub(r'[^\w一-鿿@:. ]', ' ', text)
+                text = re.sub(r'\s+', ' ', text).strip()[:150]
+                self.log.info(f"[连麦观测] {method} len={len(data)} head={head} text={text}")
+            # 注意：PlayModeUpdateScore 的 linker_ 列表经实测是连麦/PK 双方
+            # 房间的贡献用户轮播（每条换一批人），不是在麦快照——拿它做集合
+            # 对比会产生全假上下麦事件（2026-09-09 凌晨教训，已回退停用）。
+            # 真正的上下麦候选信号是 WebcastLinkMessage（带具体用户对象与
+            # 动作字段），这里对它做强化观测积累样本，等真实上下麦时间点
+            # 标定动作语义后再实现精确检测。
+            if method in ('WebcastLinkMicMethod', 'LinkMicMethod'):
+                # PK 比分指纹（领先/落后）只出现在主播 PK 连麦：120s 内视为
+                # PK 状态，期间忽略一切连麦成员事件（用户口径：PK 不要）
+                lm_now = time.time()
+                if b'\xe9\xa2\x86\xe5\x85\x88' in data or b'\xe8\x90\xbd\xe5\x90\x8e' in data:
+                    self._pk_seen_at = lm_now
+            if method == 'WebcastFansclubMessage':
+                fc_now = time.time()
+                if fc_now - self._link_obs_last.get('_fansclub', 0) >= 300:
+                    self._link_obs_last['_fansclub'] = fc_now
+                    try:
+                        sdir = os.path.join(os.path.dirname(os.path.dirname(
+                            os.path.abspath(__file__))), 'data', 'linkmic_samples')
+                        os.makedirs(sdir, exist_ok=True)
+                        fname = f"fansclub_{int(fc_now)}_{self.live_id}_{len(data)}.bin"
+                        with open(os.path.join(sdir, fname), 'wb') as f:
+                            f.write(data)
+                        self.log.info(f"[连麦观测] FansclubMessage已存样本 {fname}")
+                    except Exception as se:
+                        self.log.debug(f"[连麦观测] 粉丝团样本落盘失败: {se}")
+                    # 在麦粉丝团成员名单快照：被监控用户连麦检测的载体
+                    self._detect_monitored_linkmic(data)
+            if method == 'WebcastLinkMessage':
+                lm_now = time.time()
+                # 心跳消息（len<1000，40s 周期）只代表"连麦存活"，信息量固定不采样；
+                # 大消息=连麦成员变化事件（含用户对象），记 600 字节 hex 用于
+                # 定位用户 uid 的二进制形态（目标：直接搜被监控用户 uid 字节）
+                if len(data) >= 1000:
+                    key = f'_linkmsg_{len(data)}'
+                    if lm_now - self._link_obs_last.get(key, 0) >= 10:
+                        self._link_obs_last[key] = lm_now
+                        # 全量落文件（日志长度不够深：观众用户对象在消息后段）
+                        try:
+                            sdir = os.path.join(os.path.dirname(os.path.dirname(
+                                os.path.abspath(__file__))), 'data', 'linkmic_samples')
+                            os.makedirs(sdir, exist_ok=True)
+                            fname = f"{int(lm_now)}_{self.live_id}_{len(data)}.bin"
+                            with open(os.path.join(sdir, fname), 'wb') as f:
+                                f.write(data)
+                            self.log.info(f"[连麦观测] LinkMessage成员事件已存样本 {fname}")
+                        except Exception as se:
+                            self.log.debug(f"[连麦观测] 样本落盘失败: {se}")
+                    # 被监控用户在麦检测（id_str 明文，2026-09-09 荷包蛋房间标定）
+                    self._detect_monitored_linkmic(data, lm_now)
+        except Exception as e:
+            self.log.debug(f"[连麦观测] 异常: {e}")
+
+    def _detect_monitored_linkmic(self, data):
+        """被监控用户在麦检测（载体：WebcastFansclubMessage 在麦名单快照）。
+
+        FansclubMessage 每 ~5 分钟全量推送本房间粉丝团连麦成员名单，
+        成员 id_str 明文可搜（z5=70758374490 在麦期间出现/下麦消失，实测）。
+        状态翻转：uid 名单中出现=上麦（记录+提醒），消失=下麦（不记），
+        再上麦再触发。跨房间连线时对方主播 uid 也会广播（LinkMessage 载体
+        的误报源），但本名单只含本房间粉丝团成员，且被监控用户在自己房间
+        开播的场景由下方 anchor 归属排除兜底。"""
+        try:
+            from services.behavior_watch import get_config, append_event, notify_monitored_mic
+            cfg = get_config()
+            monitored = {}
+            for u in (cfg.get('users') or []):
+                m_uid = str(u.get('id') or '')
+                if m_uid.isdigit() and len(m_uid) >= 10:
+                    monitored[m_uid] = u.get('custom_name') or u.get('name') or m_uid
+            if not monitored:
+                return
+            room_label = (getattr(self, 'anchor_name', None) or self.live_id)
+            hit = set()
+            for m_uid, display in monitored.items():
+                if m_uid.encode() in data:
+                    # 排除主播在自己房间（他出现在自己房间的名单属正常开播）
+                    if room_label and (room_label.startswith(display) or display.startswith(room_label)):
+                        continue
+                    hit.add((m_uid, display))
+            active = self._linkmic_active
+            for m_uid, display in sorted(hit - active):
+                self.log.info(f"[连麦] {display}({m_uid}) 在 {room_label} 连麦中")
+                try:
+                    append_event('mic', display, room_label, '连麦中', True)
+                except Exception:
+                    pass
+                try:
+                    notify_monitored_mic(m_uid, self.live_id, room_label)
+                except Exception:
+                    pass
+            self._linkmic_active = hit
+        except Exception as e:
+            self.log.debug(f"[连麦检测] 异常: {e}")
+
+    def _observe_unknown_method(self, method, payload):
+        """未知 WS method 全量采样落盘：每类前 2 条全存，之后 10 分钟续采 1 条。
+        用于离线标定消息结构（如「活跃粉丝团数」字段定位）。"""
+        try:
+            data = bytes(payload)
+            now = time.time()
+            cnt = self._unknown_obs_last.get('_n_' + method, 0) + 1
+            self._unknown_obs_last['_n_' + method] = cnt
+            last = self._unknown_obs_last.get(method, 0)
+            if cnt > 2 and now - last < 600:
+                return
+            self._unknown_obs_last[method] = now
+            sdir = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), 'data', 'linkmic_samples')
+            os.makedirs(sdir, exist_ok=True)
+            safe = re.sub(r'[^A-Za-z0-9]', '', method)[:40] or 'Unknown'
+            fname = f"ws_{safe}_{int(now)}_{self.live_id}_{len(data)}.bin"
+            with open(os.path.join(sdir, fname), 'wb') as f:
+                f.write(data)
+            self.log.info(f"[WS观测] {method} len={len(data)} 已存样本")
+        except Exception as e:
+            self.log.debug(f"[WS观测] 落盘失败: {e}")
 
     def _handle_control_message(self, control_msg):
         """处理控制消息（直播状态变化）"""

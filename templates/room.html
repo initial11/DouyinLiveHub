@@ -362,7 +362,7 @@
         }
     </style>
 </head>
-<body class="bg-gradient-to-br from-gray-50 to-gray-100 min-h-screen">
+<body data-admin-prefix="{{ admin_prefix }}" class="bg-gradient-to-br from-gray-50 to-gray-100 min-h-screen">
     <div id="app" v-cloak class="container mx-auto px-3 sm:px-4 py-4 sm:py-6 max-w-7xl">
         <!-- 头部 -->
         <div class="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-4 sm:mb-6">
@@ -420,7 +420,7 @@
                         </svg>
                         停止记录
                     </button>
-                    <a href="/" class="btn-primary flex-1 sm:flex-none px-4 sm:px-6 py-2.5 bg-gradient-to-r from-gray-500 to-gray-600 text-white rounded-xl hover:from-gray-600 hover:to-gray-700 font-medium text-center">
+                    <a href="{{ admin_prefix }}" class="btn-primary flex-1 sm:flex-none px-4 sm:px-6 py-2.5 bg-gradient-to-r from-gray-500 to-gray-600 text-white rounded-xl hover:from-gray-600 hover:to-gray-700 font-medium text-center">
                         <svg class="w-4 h-4 inline mr-1" fill="currentColor" viewBox="0 0 20 20">
                             <path fill-rule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z"/>
                         </svg>

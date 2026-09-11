@@ -1,0 +1,1614 @@
+"""
+微信小程序接口路由（对接反编译小程序 wxdae0ca5be12d9e6c）
+
+响应信封统一为: {"code": 0, "data": {...}}，code === 0 视为成功。
+签名头 X-Timestamp/X-Nonce/X-Sign/X-Sign-Version 由小程序自行计算，
+本后端为自建服务，直接忽略签名校验（只记录日志）。
+
+数据来源：DouyinLiveHub MySQL（live_rooms / live_sessions / gift_messages /
+chat_messages / room_stats / user_contributions）。
+
+使用方法（app.py 中）:
+    from api.mini_program import init_mini_program_api
+    mini_bp = init_mini_program_api(data_service, room_manager)
+    app.register_blueprint(mini_bp)
+并在 before_request 的登录保护中放行 /api/ping /api/get_openid /api/bootstrap
+/api/status /api/history /api/mini-program/* 这些公开路径。
+"""
+import hashlib
+import json
+import os
+import threading
+import time
+import uuid
+from datetime import timedelta, datetime
+
+import requests
+from flask import Blueprint, request, jsonify, make_response, session
+from sqlalchemy import func, and_
+
+from models.database import (
+    LiveRoom, LiveSession, GiftMessage, ChatMessage, RoomStats,
+    UserContribution, SystemEvent, CHINA_TZ, get_china_now,
+)
+from services import mp_mysql_store
+from utils.logger import get_logger
+
+logger = get_logger("api_mini_program")
+
+
+# ---------------------------------------------------------------------------
+# 微信订阅消息（连麦/人脸/弹幕/礼物/开播）
+# 凭据 WX_SECRET 仅在后端使用，切勿下发到小程序前端。
+# 可通过环境变量覆盖：WX_APPID / WX_SECRET / SUBSCRIBE_STORE_PATH
+# ---------------------------------------------------------------------------
+WX_APPID = os.environ.get('WX_APPID', 'wx26b2b1cebc7e0ca9')
+WX_SECRET = os.environ.get('WX_SECRET', 'e0d5516ab07eeb63d1f283b144f727ce')
+
+# 提醒类型 -> 订阅消息模板 ID（作品 work 暂不配置）
+TEMPLATE_IDS = {
+    'live': '0hjjBnJTYGEMy9L-aCNjD9kUSqZy0Ne1fZwNpzl2x8Y',   # 开播
+    'mic':  '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 连麦
+    'face': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 人脸
+    'chat': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 弹幕
+    'gift': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 礼物
+    'task': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 工作任务通知（测试推送用）
+    'work': 'oYZhzhSlRu4S-lviRsnzSk4XDN2AQjkd7uCz_U_bLHs',   # 账号更新提醒（作品更新）
+}
+
+TYPE_NAMES = {
+    'live': '开播', 'mic': '连麦', 'face': '人脸',
+    'chat': '弹幕', 'gift': '礼物', 'work': '作品',
+}
+
+# 每个用户可累计的通知次数（额度）上限。每次「增加次数」授权成功 +1，最多到 MAX_CREDITS。
+MAX_CREDITS = 200
+
+# 「首页主播」固定名单（live_id/抖音号）。
+# 用户开启 only_home_streamers（仅推送首页主播）时，只推送这些账号的事件。
+HOME_STREAMER_IDS = ['9896719.', 'woaihualai666', '76084627741']
+# 「仅推送陈泽主账号」开关（only_home_streamers，字段名沿用旧配置）的作用对象：
+# 开启时只推这个账号的通知；关闭时 HOME_STREAMER_IDS 全部跟随总开关推送
+MAIN_STREAMER_ID = '9896719.'
+
+# 提醒类型全局功能开关（总闸）：后台可整体禁用某类提醒，
+# 关闭后 notify_event 直接跳过该类型，所有用户均不再收到推送。
+# 独立文件存储，缺省全部开启。
+_FLAGS_PATH = os.environ.get(
+    'FEATURE_FLAGS_PATH',
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), 'feature_flags.json'),
+)
+_FLAGS_LOCK = threading.Lock()
+
+
+def _load_flags():
+    # 2026-09-11 起 flags 存 MySQL mp_kv 表（原 api/feature_flags.json 保留为迁移前备份）
+    return mp_mysql_store.flags_all()
+
+
+def feature_enabled(etype):
+    if etype not in TEMPLATE_IDS:
+        return False
+    with _FLAGS_LOCK:
+        flags = _load_flags()
+    return bool(flags.get(etype, True))
+
+
+def set_feature_flag(etype, enabled):
+    if etype not in TEMPLATE_IDS:
+        raise ValueError('unknown etype')
+    with _FLAGS_LOCK:
+        flags = _load_flags()
+        flags[etype] = bool(enabled)
+        mp_mysql_store.flags_save(flags)
+    return bool(enabled)
+
+
+def get_feature_flags():
+    with _FLAGS_LOCK:
+        flags = _load_flags()
+    return {t: bool(flags.get(t, True)) for t in TEMPLATE_IDS}
+
+
+def _render_message_data(etype, streamer_name, detail, now, remaining=None, title=None):
+    """订阅消息 data 字段，按模板关键词 key 精确生成。
+
+    各模板的「备注」字段统一显示 剩余通知次数：N（本次发送扣减后的实际剩余次数）；
+    remaining=None 时回退到原 detail 文案（测试推送不走此函数，不受影响）。
+
+    开播模板 0hjj...：thing1=达人名称 / thing5=直播主题 / thing4=备注 / time3=开播时间。
+    作品模板 oYZh...：thing9=账号名称 / thing3=更新内容 / thing11=备注 / time5=更新时间。
+    连麦/人脸/弹幕/礼物模板 4oYZ...：thing2=任务名 / thing4=描述 / thing10=备注 / time18=提醒时间。
+    """
+    remark = (f'剩余通知次数：{remaining}' if remaining is not None else str(detail or ''))
+    if etype == 'live':
+        return {
+            'thing1': {'value': (streamer_name or '主播')[:20]},     # 达人名称
+            'thing5': {'value': ((title or '').strip() or '主播开播啦')[:20]},  # 直播主题（真实标题，取不到回退默认）
+            'thing4': {'value': remark[:20]},                        # 备注
+            'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
+        }
+    if etype == 'work':
+        # 账号更新提醒模板 oYZh...：thing9 账号名称 / thing3 更新内容 / thing11 备注 / time5 更新时间
+        clean = ' '.join(str(detail or '').split()).strip()
+        return {
+            'thing9': {'value': (streamer_name or '主播')[:20]},          # 账号名称
+            'thing3': {'value': (clean or '发布了新作品')[:20]},          # 更新内容
+            'thing11': {'value': remark[:20]},                        # 备注
+            'time5': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},          # 更新时间
+        }
+    # 连麦/人脸/弹幕/礼物共用「工作任务通知」模板：thing2 任务名 / thing4 描述 / thing10 备注 / time18 提醒时间
+    title = TYPE_NAMES.get(etype, '提醒') + '提醒'
+    return {
+        'thing2': {'value': title[:20]},
+        'thing4': {'value': (streamer_name or '主播')[:20]},
+        'thing10': {'value': remark[:20]},
+        'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
+    }
+
+
+# ---- 微信服务端 API ----
+_ACCESS_TOKEN_CACHE = {'token': None, 'expires_at': 0}
+_ACCESS_TOKEN_LOCK = threading.Lock()
+
+
+def _wechat_access_token():
+    with _ACCESS_TOKEN_LOCK:
+        if _ACCESS_TOKEN_CACHE['token'] and time.time() < _ACCESS_TOKEN_CACHE['expires_at'] - 60:
+            return _ACCESS_TOKEN_CACHE['token']
+    r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
+        'grant_type': 'client_credential',
+        'appid': WX_APPID,
+        'secret': WX_SECRET,
+    }, timeout=10)
+    data = r.json()
+    token = data.get('access_token')
+    if not token:
+        raise RuntimeError('获取 access_token 失败: %s' % data)
+    with _ACCESS_TOKEN_LOCK:
+        _ACCESS_TOKEN_CACHE['token'] = token
+        _ACCESS_TOKEN_CACHE['expires_at'] = time.time() + int(data.get('expires_in', 7200))
+    return token
+
+
+def exchange_openid(code):
+    """wx.login 的 code 换真实 openid（code2session）。"""
+    if not WX_APPID or not WX_SECRET:
+        raise RuntimeError('未配置 WX_APPID/WX_SECRET')
+    r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
+        'appid': WX_APPID,
+        'secret': WX_SECRET,
+        'js_code': code,
+        'grant_type': 'authorization_code',
+    }, timeout=10)
+    data = r.json()
+    openid = data.get('openid')
+    if not openid:
+        raise RuntimeError('code2session 失败: %s' % data.get('errmsg', data))
+    return openid
+
+
+def _detected_events_map(live_ids, lo, hi):
+    """查 system_events 里 event_type=detected（开播命中）事件，按 live_id 分组返回。"""
+    out = {}
+    ids = [str(x) for x in (live_ids or []) if x]
+    if not ids:
+        return out
+    try:
+        from services.data_service import DataService
+        db = DataService().get_session()
+        try:
+            rows = (db.query(SystemEvent)
+                    .filter(SystemEvent.live_id.in_(ids),
+                            SystemEvent.event_type == 'detected',
+                            SystemEvent.created_at >= lo,
+                            SystemEvent.created_at <= hi)
+                    .all())
+        finally:
+            db.close()
+        for r in rows:
+            out.setdefault(str(r.live_id), []).append(r.created_at)
+    except Exception as e:
+        logger.warning(f'查询 detected 事件失败: {e}')
+    for k in out:
+        out[k].sort()
+    return out
+
+
+def _nearest_detected(detected_list, start_time):
+    """[start-10分钟, start+10秒] 窗口内离 start_time 最近的命中时刻；无则 None。"""
+    if not start_time:
+        return None
+    cands = [c for c in (detected_list or [])
+             if start_time - timedelta(minutes=10) <= c <= start_time + timedelta(seconds=10)]
+    if not cands:
+        return None
+    return min(cands, key=lambda c: abs((c - start_time).total_seconds()))
+
+
+# 微信接口连接复用：省去每条消息的 TCP+TLS 握手；连接池按并发数扩容
+_WX_SESSION = requests.Session()
+_WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=64))
+
+
+def _send_subscribe_message(openid, template_id, page, data,
+                            etype='', streamer='', source='event', detail='',
+                            work_meta=None, update_credit=True):
+    token = _wechat_access_token()
+    url = 'https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=%s' % token
+    payload = {
+        'touser': openid,
+        'template_id': template_id,
+        'page': page,
+        'data': data,
+        'miniprogram_state': 'formal',
+    }
+    resp = _WX_SESSION.post(url, json=payload, timeout=10).json()
+    if resp.get('errcode') == -1:
+        # 微信侧系统繁忙：自动重试一次
+        time.sleep(0.3)
+        resp = _WX_SESSION.post(url, json=payload, timeout=10).json()
+    success = resp.get('errcode') == 0
+    if not success:
+        logger.warning(f'订阅消息发送失败 openid={openid} errcode={resp.get("errcode")} errmsg={resp.get("errmsg")}')
+        if resp.get('errcode') == 43101:
+            # 43101 = 用户拒绝/微信侧订阅额度已用尽：微信不再接受该模板的推送，
+            # 本地剩余额度数字与真实状态已不一致——清零，让小程序首页显示 0 并引导重新授权
+            try:
+                with _STORE_LOCK:
+                    store = _load_store()
+                    rec = store.get(openid)
+                    if rec is not None and int(rec.get('credit_count') or 0) > 0:
+                        rec['credit_count'] = 0
+                        rec['updated_at'] = int(time.time())
+                        _save_store(store)
+                        logger.info(f'openid={openid} 收到 43101，本地通知额度已清零以对齐微信侧')
+            except Exception as e:
+                logger.warning(f'43101 额度清零失败 openid={openid}: {e}')
+    elif source != 'test' and update_credit:
+        # 实际发送成功才扣减通知额度（每次 -1，最低 0）；手动测试推送不扣。
+        # notify_event 走并行批量路径(update_credit=False)，由调用方一次落账
+        try:
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid)
+                if rec is not None:
+                    rec['credit_count'] = max(0, int(rec.get('credit_count') or 0) - 1)
+                    rec['updated_at'] = int(time.time())
+                    _save_store(store)
+        except Exception as e:
+            logger.warning(f'通知额度扣减失败 openid={openid}: {e}')
+    try:
+        from services.push_log import append_push_log
+        append_push_log(openid, etype or '', template_id, page, success,
+                        errcode=resp.get('errcode'), errmsg=resp.get('errmsg'),
+                        streamer=streamer, source=source, detail=detail,
+                        work_meta=work_meta)
+    except Exception as e:
+        logger.warning(f'推送日志记录失败: {e}')
+    return success
+
+
+# ---- 订阅关系存储（2026-09-11 起存 MySQL mp_users 表，线程安全；原 subscriptions.json 保留为迁移前备份）----
+_STORE_PATH = os.environ.get(
+    'SUBSCRIBE_STORE_PATH',
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), 'subscriptions.json'),
+)
+_STORE_LOCK = threading.Lock()
+
+
+def _load_store():
+    return mp_mysql_store.users_all()
+
+
+def _save_store(store):
+    mp_mysql_store.users_save(store)
+
+
+def _check_token(openid, body):
+    """写接口归属校验：请求带了 userToken 就必须与该 openid 在 store 里的 token 一致。
+
+    兼容策略：不带 token 的旧客户端暂放行（避免版本断崖）；前端带上后即受保护。
+    返回 None=通过，str=拒绝原因。"""
+    token = (body.get('userToken') or body.get('token') or '').strip()
+    if not token:
+        return None
+    try:
+        with _STORE_LOCK:
+            store = _load_store()
+            rec = store.get(openid) or {}
+            saved = rec.get('user_token') or ''
+            if not saved:
+                # 存量用户 token 缺失（升级前老用户/曾被整条重建覆盖）：收养请求
+                # 带来的 get_openid 签发 token（ut_ 前缀），之后校验即恢复。
+                if rec and token.startswith('ut_'):
+                    rec['user_token'] = token
+                    rec['updated_at'] = int(time.time())
+                    store[openid] = rec
+                    _save_store(store)
+                return None
+            if saved != token:
+                # token 不一致：以最新请求为准收养覆盖（多端互踢、历史丢 token 均自愈）
+                rec['user_token'] = token
+                rec['updated_at'] = int(time.time())
+                store[openid] = rec
+                _save_store(store)
+    except Exception as e:
+        logger.warning(f"token 校验异常 openid={openid}: {e}")
+        return '身份校验异常，请稍后重试'
+    return None
+
+
+def upsert_subscription(openid, types, only_home_streamers=None, dnd_mode=False,
+                        dnd_start='22:00', dnd_end='08:00', subscribed_ids=None):
+    """合并语义：types 只增不减（关闭某类走 toggle_remove_type），避免多页面/多端互相覆盖。"""
+    with _STORE_LOCK:
+        store = _load_store()
+        prev = store.get(openid) or {}
+        ids = prev.get('subscribed_ids') or []
+        if subscribed_ids is not None:
+            ids = [str(x) for x in subscribed_ids]
+        merged = sorted(set(prev.get('types') or []) | set(t for t in (types or []) if t in TEMPLATE_IDS))
+        store[openid] = {
+            'types': merged,
+            # 「仅推送陈泽主账号」：请求未显式携带（None）时保留原值（默认 False），
+            # 避免首页类型同步等其它上报路径把后台/设置页改过的开关刷回默认
+            'only_home_streamers': bool(prev.get('only_home_streamers', False))
+            if only_home_streamers is None else bool(only_home_streamers),
+            'dnd_mode': bool(dnd_mode),
+            'dnd_start': dnd_start or '22:00',
+            'dnd_end': dnd_end or '08:00',
+            # 每用户订阅的主播列表（media 页开关）；未传时保留原值
+            'subscribed_ids': ids,
+            # 用户昵称（登录后上报，供后台订阅列表展示）；未传新值时保留原值
+            'nickname': prev.get('nickname') or '',
+            # user_token 同理必须保留：整条重建会抹掉 get_openid 写入的令牌
+            'user_token': prev.get('user_token') or '',
+            # 隐藏工具解锁标记同理保留：否则首页 onShow 同步会把它抹掉，密码每次重输
+            'tool_unlocked': bool(prev.get('tool_unlocked')),
+            # 保留已累计的通知次数，避免「上报订阅类型」把额度清零
+            'credit_count': int(prev.get('credit_count') or 0),
+            'updated_at': int(time.time()),
+        }
+        _save_store(store)
+
+
+def authorize_subscription(openid, platform_result):
+    """「增加次数」：用户每次同意订阅授权（accept）+1 次额度，上限 MAX_CREDITS。
+
+    返回与上一版小程序 /message-authorizations 一致的字段，供前端直接展示。
+    """
+    with _STORE_LOCK:
+        store = _load_store()
+        rec = store.get(openid) or {
+            'types': [],
+            'only_home_streamers': False,
+            'dnd_mode': False,
+            'dnd_start': '22:00',
+            'dnd_end': '08:00',
+        }
+        credit_count = int(rec.get('credit_count') or 0)
+        limit_reached = credit_count >= MAX_CREDITS
+        credit_added = False
+        if platform_result == 'accept' and not limit_reached:
+            credit_count += 1
+            credit_added = True
+        rec['credit_count'] = credit_count
+        rec['updated_at'] = int(time.time())
+        store[openid] = rec
+        _save_store(store)
+    return {
+        'accepted': platform_result == 'accept',
+        'creditAdded': credit_added,
+        'availableCreditCount': credit_count,
+        'messageCreditLimit': MAX_CREDITS,
+        'limitReached': limit_reached,
+    }
+
+
+def get_credit_count(openid):
+    with _STORE_LOCK:
+        store = _load_store()
+    rec = store.get(openid) or {}
+    return int(rec.get('credit_count') or 0)
+
+
+def notify_count(openid=None):
+    with _STORE_LOCK:
+        store = _load_store()
+    if openid:
+        rec = store.get(openid) or {}
+        return int(rec.get('credit_count') or 0)
+    return sum(1 for rec in store.values() if rec.get('types'))
+
+
+# ---- 「增加次数」接口限流：每用户 1s 冷却 + 全局滑动窗口 ----
+# authorize 每次调用都会读写 subscriptions.json，集中点击会造成文件写入风暴。
+_AUTHORIZE_COOLDOWN = 1
+_AUTHORIZE_GLOBAL_LIMIT = 30
+_AUTHORIZE_TS = {}
+_AUTHORIZE_GLOBAL = []
+_AUTHORIZE_LIMIT_LOCK = threading.Lock()
+
+
+def _authorize_allow(openid):
+    """True=放行；False=触发限流（同一用户 1s 内重复点击 / 全局每分钟超 30 次）。"""
+    now = time.time()
+    with _AUTHORIZE_LIMIT_LOCK:
+        if now - _AUTHORIZE_TS.get(openid, 0) < _AUTHORIZE_COOLDOWN:
+            return False
+        while _AUTHORIZE_GLOBAL and now - _AUTHORIZE_GLOBAL[0] > 60:
+            _AUTHORIZE_GLOBAL.pop(0)
+        if len(_AUTHORIZE_GLOBAL) >= _AUTHORIZE_GLOBAL_LIMIT:
+            return False
+        _AUTHORIZE_TS[openid] = now
+        _AUTHORIZE_GLOBAL.append(now)
+        if len(_AUTHORIZE_TS) > 5000:
+            cutoff = now - 3600
+            for k in [k for k, v in _AUTHORIZE_TS.items() if v < cutoff]:
+                _AUTHORIZE_TS.pop(k, None)
+        return True
+
+
+# ---- 事件触发发送（供 room_manager / ws_handler 调用）----
+_LAST_SENT = {}
+_LAST_SENT_LOCK = threading.Lock()
+# 全局粗节流：同一(类型, 主播)在窗口内只走一次完整发送流程，避免高频事件反复读文件
+_LAST_ATTEMPT = {}
+_LAST_ATTEMPT_LOCK = threading.Lock()
+
+
+def _parse_hhmm(text):
+    hh, mm = text.split(':')
+    return int(hh) * 60 + int(mm)
+
+
+def _in_dnd(rec):
+    if not rec.get('dnd_mode'):
+        return False
+    try:
+        now = datetime.now()
+        cur = now.hour * 60 + now.minute
+        start = _parse_hhmm(rec.get('dnd_start', '22:00'))
+        end = _parse_hhmm(rec.get('dnd_end', '08:00'))
+        if start <= end:
+            return start <= cur <= end
+        return cur >= start or cur <= end
+    except Exception:
+        return False
+
+
+def notify_event(etype, streamer_name='', streamer_id='', detail='',
+                 page='pages/index/index', throttle_seconds=300, title=None,
+                 event_time=None, work_meta=None):
+    """主播发生指定类型事件时，向已订阅该类型的用户发送订阅消息。返回发送条数。
+
+    event_time：事件真实发生时刻（datetime），开播推送传入「检测命中」时刻，
+    使微信通知里的开播时间与小程序记录口径一致；缺省为调用时刻。
+    work_meta：作品事件的附加信息 dict（cover=封面图、publish_time=发布时间），
+    原样写入推送日志供小程序作品页展示。"""
+    if etype not in TEMPLATE_IDS:
+        return 0
+    # 全局功能总闸：后台禁用该类型时直接跳过
+    if not feature_enabled(etype):
+        logger.info(f'提醒类型 {etype} 已被后台禁用，跳过推送')
+        return 0
+    # 全局粗节流：同一(类型, 主播)在窗口内只处理一次
+    akey = (etype, streamer_id or '')
+    with _LAST_ATTEMPT_LOCK:
+        last_attempt = _LAST_ATTEMPT.get(akey, 0)
+        if time.time() - last_attempt < throttle_seconds:
+            return 0
+        _LAST_ATTEMPT[akey] = time.time()
+
+    template_id = TEMPLATE_IDS[etype]
+    with _STORE_LOCK:
+        store = _load_store()
+    # 推送时间口径：优先用事件真实发生时刻（如开播=检测命中时刻），并带秒显示
+    now = event_time if event_time is not None else datetime.now()
+    sent = 0
+    tasks = []
+    for openid, rec in store.items():
+        if etype not in (rec.get('types') or []):
+            continue
+        # 「仅推送陈泽主账号」：开启时只推主账号的通知；
+        # 关闭时首页账号跟随推送总开关定死推送（不受传媒监控页订阅开关影响），
+        # 非首页账号仍按用户在传媒监控页的订阅开关（subscribed_ids）过滤
+        streamer_key = str(streamer_id or '')
+        if rec.get('only_home_streamers', False):
+            if streamer_key != MAIN_STREAMER_ID:
+                continue
+        else:
+            if streamer_key not in HOME_STREAMER_IDS:
+                # 非首页主播必须被用户在传媒监控页订阅才推送（空列表 = 不推）
+                if streamer_key not in [str(x) for x in (rec.get('subscribed_ids') or [])]:
+                    continue
+        if _in_dnd(rec):
+            continue
+        # 通知额度用尽：跳过发送
+        credit_before = int(rec.get('credit_count') or 0)
+        if credit_before <= 0:
+            continue
+        key = (openid, etype, streamer_id or '')
+        with _LAST_SENT_LOCK:
+            last = _LAST_SENT.get(key, 0)
+            if time.time() - last < throttle_seconds:
+                continue
+        # 备注显示本条发出后的实际剩余次数（发送成功后额度扣 1）
+        data = _render_message_data(etype, streamer_name, detail, now,
+                                    remaining=max(0, credit_before - 1), title=title)
+        tasks.append((openid, key, data))
+    if not tasks:
+        return 0
+    # 并行发送（64 路，配合连接池 pool_maxsize=64；微信侧无每秒硬限制，-1 自动重试兜底）
+    # 额度批量落账避免每条一次磁盘读写
+    from concurrent.futures import ThreadPoolExecutor
+    sent = 0
+    successes = []
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        futures = {pool.submit(
+            _send_subscribe_message, oid, template_id, page, dt,
+            etype=etype, streamer=streamer_name, source='event',
+            detail=detail, work_meta=work_meta, update_credit=False): (oid, key)
+            for oid, key, dt in tasks}
+        for fut, (oid, key) in futures.items():
+            try:
+                ok_sent = fut.result()
+            except Exception as e:
+                logger.warning(f'订阅消息发送异常 openid={oid}: {e}')
+                ok_sent = False
+            if ok_sent:
+                sent += 1
+                successes.append((oid, key))
+    if successes:
+        try:
+            with _STORE_LOCK:
+                store = _load_store()
+                for oid, key in successes:
+                    rec = store.get(oid)
+                    if rec is not None:
+                        rec['credit_count'] = max(0, int(rec.get('credit_count') or 0) - 1)
+                        rec['updated_at'] = int(time.time())
+                    with _LAST_SENT_LOCK:
+                        _LAST_SENT[key] = time.time()
+                _save_store(store)
+        except Exception as e:
+            logger.warning(f'推送额度批量落账失败: {e}')
+    return sent
+
+
+def send_test_message(openid, page='pages/index/index'):
+    """向单个用户发送一条测试订阅消息（用开播模板）。"""
+    template_id = TEMPLATE_IDS.get('task')
+    if not template_id:
+        return False
+    now = datetime.now()
+    data = {
+        'thing2': {'value': '测试推送'[:20]},
+        'thing4': {'value': '请查看微信服务通知'[:20]},
+        'thing10': {'value': '手动测试'[:20]},
+        'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
+    }
+    return _send_subscribe_message(openid, template_id, page, data,
+                                   etype='task', streamer='观星台', source='test')
+
+
+# ---------------------------------------------------------------------------
+# 响应工具
+# ---------------------------------------------------------------------------
+
+def ok(data=None):
+    """成功信封。"""
+    return jsonify({"code": 0, "data": data if data is not None else {}})
+
+
+def fail(code=1, msg="error"):
+    return jsonify({"code": code, "msg": msg, "data": None})
+
+
+def _iso(dt):
+    # 输出带空格分隔的时间（isoformat 的 T 分隔符对小程序展示不友好）
+    return dt.strftime('%Y-%m-%d %H:%M:%S') if dt else None
+
+
+def _ts(dt):
+    """毫秒时间戳，小程序多处按时间戳展示。"""
+    return int(dt.timestamp() * 1000) if dt else None
+
+
+# ---------------------------------------------------------------------------
+# 数据组装
+# ---------------------------------------------------------------------------
+
+def _resolve_anchor_id(data_service, live_id):
+    """主播 ID（douyin 的 anchor/uid）。live_rooms 里是 anchor_id，可能为空，回退 live_id。"""
+    room = data_service.get_live_room(live_id)
+    if room:
+        return room.anchor_id or live_id
+    return live_id
+
+
+def _hd_avatar(url):
+    """把抖音 100x100 头像替换成 720x720，小程序端展示更清晰。"""
+    if not url:
+        return url
+    return url.replace('/100x100/', '/720x720/')
+
+
+def build_streamer_item(data_service, room_manager, room, current_session):
+    """把 live_rooms 一行映射成小程序 /api/status 列表项。"""
+    is_live = bool(current_session and current_session.status == 'live')
+
+    # 监控线程是否活跃
+    monitored = room_manager.active_rooms.get(room.live_id) if room_manager else None
+    is_monitor_alive = bool(monitored and getattr(monitored, 'thread', None) and monitored.thread.is_alive())
+
+    # 直播战报状态：正在直播且监控在线 => ready，否则 blocked
+    live_report_status = 'ready' if (is_live and is_monitor_alive) else 'blocked'
+    blocked_reason = None if live_report_status == 'ready' else (
+        '未开播' if not is_live else '监控未在线'
+    )
+
+    checked_at = room.updated_at or room.last_connect_time or room.created_at
+
+    return {
+        'id': room.live_id,
+        'name': room.anchor_name,
+        'avatar': _hd_avatar(getattr(room, 'avatar_url', None)),
+        'avatar_url': _hd_avatar(getattr(room, 'avatar_url', None)),
+        'douyin_id': room.live_id,
+        'live_state': 1 if is_live else 0,
+        'linkmic_presence': 0,
+        'checked_at': _iso(checked_at),
+        'live_report_status': live_report_status,
+        'live_report_blocked_reason': blocked_reason,
+        'node_ip': None,
+        'weight': 0,
+    }
+
+
+def build_session_report(data_service, session_obj, room):
+    """把一场 live_sessions 映射成小程序单场战报对象。"""
+    live_id = session_obj.live_id
+    sid = session_obj.id
+
+    # 统计快照：限定在本场次生命周期内取最新一条（room_stats 无 session_id，
+    # 按时间窗归属；之前按 live_id 取最新导致历史场次拿到当前直播场次的累计观看）
+    latest_stats = data_service.get_latest_stats_between(
+        live_id, session_obj.start_time, session_obj.end_time
+    )
+
+    # 贡献榜（按礼物聚合）
+    contributors = data_service.get_session_contributors(live_id, sid, limit=50) or []
+
+    # Top 礼物 / Top 弹幕
+    top_gift_msgs = data_service.get_session_messages(sid, 'gift', limit=100, offset=0) or []
+    top_chat_msgs = data_service.get_session_messages(sid, 'chat', limit=100, offset=0) or []
+
+    # 聚合 top_gifts（按礼物名称）
+    gift_agg = {}
+    for g in top_gift_msgs:
+        key = g.get('gift_name') or '未知礼物'
+        if key not in gift_agg:
+            gift_agg[key] = {
+                'gift_name': key,
+                'gift_count': 0,
+                'diamond_count': 0,
+                'user_count': 0,
+            }
+        gift_agg[key]['gift_count'] += int(g.get('gift_count') or 0)
+        gift_agg[key]['diamond_count'] += float(g.get('diamond_count') or 0)
+        gift_agg[key]['user_count'] += 1
+    top_gifts = sorted(gift_agg.values(), key=lambda x: x['diamond_count'], reverse=True)[:20]
+    for g in top_gifts:
+        g['gift_id'] = None
+        g['gift_key'] = g['gift_name']
+        g['gift_icon'] = None
+        g['gift_user_count'] = g.pop('user_count')
+
+    # 用户数（弹幕去重用户 + 礼物去重用户）
+    chat_user_ids = {m.get('user_id') for m in top_chat_msgs if m.get('user_id')}
+    gift_user_ids = {m.get('user_id') for m in top_gift_msgs if m.get('user_id')}
+
+    started = session_obj.start_time
+    ended = session_obj.end_time
+    hit = _nearest_detected(
+        _detected_events_map(
+            [session_obj.live_id],
+            started - timedelta(minutes=10) if started else datetime.now(),
+            started + timedelta(seconds=10) if started else datetime.now(),
+        ).get(str(session_obj.live_id)),
+        started,
+    ) if started else None
+
+    # 主播名
+    anchor_name = session_obj.anchor_name or (room.anchor_name if room else '')
+
+    return {
+        # 基础标识
+        'live_id': live_id,
+        'session_id': sid,
+        'streamer_id': (room.anchor_id or live_id) if room else live_id,
+        'streamer': anchor_name,
+        'uid': room.anchor_id if room else None,
+        'name': anchor_name,
+        'owner_name': anchor_name,
+        'display_name': anchor_name,
+        'live_title': None,
+        'description': None,
+        # 时间
+        'live_started_at': _iso(started),
+        'started_at': _iso(started),
+        'started_at_ts': _ts(started),
+        'detected_at': _iso(hit),
+        'detected_at_ts': _ts(hit),
+        'live_ended_at': _iso(ended),
+        'ended_at': _iso(ended),
+        'started_late': False,
+        # 人气
+        'total_viewers_max': session_obj.peak_viewer_count or 0,
+        'online_count_max': session_obj.peak_viewer_count or 0,
+        'total_viewers_current': latest_stats.current_user_count if latest_stats else 0,
+        'online_count_current': latest_stats.current_user_count if latest_stats else 0,
+        'total_viewers': int((latest_stats.total_user_count or 0) if latest_stats else 0),
+        'gift_user_count': len(gift_user_ids),
+        'follower_start': session_obj.follower_count_start,
+        'follower_end': session_obj.follower_count_end,
+        'new_followers': int(session_obj.follower_count_end - session_obj.follower_count_start) if (session_obj.follower_count_start is not None and session_obj.follower_count_end is not None) else None,
+        'online_count_avg': 0,
+        # 礼物 / 弹幕 / 点赞
+        'gift_diamond_total': float(session_obj.total_income or 0),
+        'diamond_total': float(session_obj.total_income or 0),
+        'total_value': float(session_obj.total_income or 0),
+        'gift_count': int(session_obj.total_gift_count or 0),
+        'total_count': int(session_obj.total_gift_count or 0),
+        'chat_count': int(session_obj.total_chat_count or 0),
+        'chat_user_count': len(chat_user_ids),
+        'like_count_estimated': int(session_obj.total_like_count or 0),
+        'like_count_max': int(session_obj.total_like_count or 0),
+        # 榜单
+        'ranking': [
+            {
+                'rank': i + 1,
+                'user_id': c.get('user_id'),
+                'user_name': c.get('nickname') or c.get('user_name'),
+                'nickname': c.get('nickname') or c.get('user_name'),
+                'user_avatar': c.get('user_avatar'),
+                'avatar_url': c.get('user_avatar'),
+                'contribution_value': float(c.get('contribution_value') or 0),
+                'total_value': float(c.get('contribution_value') or 0),
+                'gift_count': int(c.get('gift_count') or 0),
+                'like_count': int(c.get('like_count') or 0),
+                'fans_club_level': int(c.get('fans_club_level') or 0),
+                'user_level': int(c.get('user_level') or 0),
+                'honor_icon': c.get('honor_icon'),
+                'user_sec_uid': c.get('user_sec_uid'),
+            }
+            for i, c in enumerate(contributors)
+        ],
+        'top_gifts': top_gifts,
+        'top_comments': [
+            {
+                'user_id': m.get('user_id'),
+                'user_name': m.get('nickname'),
+                'nickname': m.get('nickname'),
+                'content': m.get('content'),
+                'user_level': int(m.get('user_level') or 0),
+                'fans_club_level': int(m.get('fans_club_level') or 0),
+                'event_time': m.get('created_at'),
+            }
+            for m in top_chat_msgs[:50]
+        ],
+        # 其它（DouyinLiveHub 未采集，占位）
+        'star_guard_ranking': [],
+        'win_count': 0,
+        'win_count_text': '0',
+        'connection_status': 'connected',
+        'current_status': session_obj.status,
+        'process_restarted': False,
+        'restart_interrupted': False,
+        'restart_recovered': False,
+        'reconnect_count': room.reconnect_count if room else 0,
+        'message_activity_status': 'ok',
+        'missing_live_id': False,
+        'fans_before': 0,
+        'fans_after': 0,
+        'fans_increment': 0,
+        'fans_unavailable': True,
+        'fansclub_metrics_unavailable': True,
+        'active_fans_count': 0,
+        'like_event_count': int(session_obj.total_like_count or 0),
+        'gift_event_count': int(session_obj.total_gift_count or 0),
+        'chat_event_count': int(session_obj.total_chat_count or 0),
+        'link_mic_count': 0,
+        'link_mic_event_count': 0,
+        'link_mic': False,
+        'linkmic_gift_receivers': [],
+        'emoji_count': 0,
+        'mystery_users': [],
+        'lucky_winners': [],
+        'urls': [],
+        'total_users': len(chat_user_ids | gift_user_ids),
+        'tracked_user_count': len(chat_user_ids | gift_user_ids),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Blueprint
+# ---------------------------------------------------------------------------
+
+def init_mini_program_api(data_service, room_manager):
+    bp = Blueprint('mini_program', __name__, url_prefix='/api')
+
+    @bp.route('/ping', methods=['GET'])
+    def ping():
+        return ok({'pong': True, 'time': int(time.time())})
+
+    @bp.route('/get_openid', methods=['POST'])
+    def get_openid():
+        """小程序 wx.login 拿 code 换 openid（真实 code2session）。未配置凭据时退化为确定性桩。"""
+        body = request.get_json(silent=True) or {}
+        code = body.get('code') or ''
+        if not WX_APPID or not WX_SECRET:
+            openid = 'mp_' + hashlib.md5(code.encode('utf-8')).hexdigest()[:24]
+        else:
+            try:
+                openid = exchange_openid(code)
+            except Exception as e:
+                logger.error(f"code2session 失败: {e}")
+                return fail(1, f'openid 换取失败: {e}')
+        user_token = 'ut_' + uuid.uuid4().hex
+        expires_at = int(time.time()) + 30 * 24 * 3600
+        # token 落 store：写接口据此做归属校验（见 _check_token）
+        try:
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid) or {}
+                rec['user_token'] = user_token
+                rec['updated_at'] = int(time.time())
+                store[openid] = rec
+                _save_store(store)
+        except Exception as e:
+            logger.warning(f"user_token 落库失败 openid={openid}: {e}")
+        # 用户昵称（微信 2021 后 getUserProfile 收紧，头像昵称填写能力由前端
+        # 头像昵称填写组件收集后随登录上报；不传则不动已存的）
+        nickname = (body.get('nickname') or '').strip()[:30]
+        if nickname:
+            try:
+                with _STORE_LOCK:
+                    store = _load_store()
+                    rec = store.get(openid) or {}
+                    if rec.get('nickname') != nickname:
+                        rec['nickname'] = nickname
+                        rec['updated_at'] = int(time.time())
+                        store[openid] = rec
+                        _save_store(store)
+            except Exception as e:
+                logger.warning(f"昵称登记失败 openid={openid}: {e}")
+        return ok({'openid': openid, 'userToken': user_token, 'expiresAt': expires_at})
+
+    @bp.route('/bootstrap', methods=['GET'])
+    def bootstrap():
+        """运行时配置：广告位 + 订阅模板。广告位留空（未接微信广告），模板返回真实 ID。"""
+        try:
+            flags = get_feature_flags()
+        except Exception:
+            flags = {}
+        return ok({
+            'rewardedAd': {'adUnitId': ''},
+            'featureFlags': flags,
+            'templates': {
+                'liveStart': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/index/index'},
+                'workUpdate': {'id': TEMPLATE_IDS.get('work', ''), 'page': 'pages/dynamic/dynamic'},
+                'task': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/help/help'},
+            },
+        })
+
+    @bp.route('/mini-program/subscribe', methods=['POST'])
+    def mini_program_subscribe():
+        """上报某用户当前开启的提醒类型与设置（供后端事件触发时发送）。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = body.get('openid') or ''
+            if not openid:
+                return fail(1, '缺少 openid')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            nickname = (body.get('nickname') or '').strip()[:30]
+            types = body.get('types') or []
+            upsert_subscription(
+                openid,
+                types,
+                only_home_streamers=body.get('only_home_streamers'),
+                dnd_mode=body.get('dnd_mode', False),
+                dnd_start=body.get('dnd_start', '22:00'),
+                dnd_end=body.get('dnd_end', '08:00'),
+            )
+            # 昵称与 types 分开存：subscribe 是全量上报，昵称只在用户改动时传
+            if nickname:
+                with _STORE_LOCK:
+                    store = _load_store()
+                    rec = store.get(openid)
+                    if rec is not None and rec.get('nickname') != nickname:
+                        rec['nickname'] = nickname
+                        rec['updated_at'] = int(time.time())
+                        store[openid] = rec
+                        _save_store(store)
+            return ok({'saved': True, 'types': sorted(set(types))})
+        except Exception as e:
+            logger.error(f"/api/mini-program/subscribe 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/authorize', methods=['POST'])
+    def mini_program_authorize():
+        """「增加次数」：用户在小程序里同意一次订阅授权后，给该用户 +1 次通知额度。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '缺少 openid')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            # 限流：点击一次后强制等待 1s；全局每分钟 30 次封顶防集中点击
+            if not _authorize_allow(openid):
+                return fail(1, '操作过于频繁，请稍后再试')
+            platform_result = body.get('platformResult') or body.get('result') or 'reject'
+            return ok(authorize_subscription(openid, platform_result))
+        except Exception as e:
+            logger.error(f"/api/mini-program/authorize 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/subscribe/test', methods=['POST'])
+    def mini_program_subscribe_test():
+        """给指定用户发一条测试订阅消息（用开播模板，真实发送）。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = body.get('openid') or ''
+            if not openid:
+                return fail(1, '缺少 openid')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            if send_test_message(openid):
+                return ok({'sent': True, 'availableCreditCount': get_credit_count(openid)})
+            return fail(1, '发送失败：请先在首页完成订阅授权并确保通知次数大于 0')
+        except Exception as e:
+            logger.error(f"/api/mini-program/subscribe/test 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/status', methods=['GET'])
+    def status():
+        """监控列表 + 开播状态（index 页 / media 页共用）。
+
+        传 ?openid= 时，notify_count 返回该用户累计的通知次数（额度）；
+        不传时返回全局订阅用户数（兼容旧调用）。
+        """
+        try:
+            rooms = data_service.list_live_rooms() or []
+            targets = []
+            live_count = 0
+            for room in rooms:
+                if getattr(room, 'archived_at', None) or room.status == 'archived':
+                    continue
+                if getattr(room, 'hidden', False):
+                    continue
+                cur = data_service.get_current_live_session(room.live_id)
+                item = build_streamer_item(data_service, room_manager, room, cur)
+                if item['live_state'] == 1:
+                    live_count += 1
+                targets.append(item)
+            # 按权重/名称排序：在播优先，其次按名称
+            targets.sort(key=lambda x: (-x['live_state'], x['name'] or ''))
+            openid = (request.args.get('openid') or '').strip()
+            return ok({
+                'targets': targets,
+                'streamers': targets,
+                'live_count': live_count,
+                'notify_count': notify_count(openid) if openid else notify_count(),
+            })
+        except Exception as e:
+            logger.error(f"/api/status 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/history', methods=['GET'])
+    def history():
+        """直播回放列表（历史场次）。query: type / v / offset。"""
+        try:
+            offset = int(request.args.get('offset', 0) or 0)
+            live_id = request.args.get('live_id') or request.args.get('streamer_id')
+            sessions = data_service.get_live_sessions(
+                live_id=live_id, status='ended', limit=200
+            ) or []
+            sessions.sort(key=lambda s: s.start_time or get_china_now(), reverse=True)
+
+            items = []
+            for s in sessions[offset:offset + 50]:
+                items.append({
+                    'live_id': s.live_id,
+                    'session_id': s.id,
+                    'streamer_id': _resolve_anchor_id(data_service, s.live_id),
+                    'streamer': s.anchor_name or '',
+                    'title': (s.anchor_name or '') + ' 直播回放',
+                    'cover': None,
+                    'desc': None,
+                    'type': 0,
+                    'started_at': _iso(s.start_time),
+                    'ended_at': _iso(s.end_time),
+                    'delivery_succeeded': s.status == 'ended',
+                    'delivery_failed': False,
+                    'delivery_partial': False,
+                    'delivery_cancelled': False,
+                    'total_income': float(s.total_income or 0),
+                    'peak_viewer_count': s.peak_viewer_count or 0,
+                    'urls': [],
+                    'ids': [],
+                })
+            return ok({'list': items, 'total': len(sessions), 'has_more': (offset + 50) < len(sessions)})
+        except Exception as e:
+            logger.error(f"/api/history 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/live-report/session', methods=['GET'])
+    def live_report_session():
+        """单场战报。query: session_id 或 live_id（取该房间最近一场）。"""
+        try:
+            session_id = request.args.get('session_id') or request.args.get('sessionId')
+            live_id = request.args.get('live_id') or request.args.get('liveId')
+
+            if not session_id and not live_id:
+                return fail(1, '缺少 session_id 或 live_id')
+
+            db = data_service.get_session()
+            try:
+                q = db.query(LiveSession)
+                if session_id:
+                    try:
+                        q = q.filter(LiveSession.id == int(session_id))
+                    except (TypeError, ValueError):
+                        return fail(1, 'session_id 格式错误')
+                else:
+                    q = q.filter(LiveSession.live_id == live_id)
+                session_obj = q.order_by(LiveSession.start_time.desc()).first()
+            finally:
+                db.close()
+
+            if not session_obj:
+                return fail(1, '未找到直播场次')
+
+            room = data_service.get_live_room(session_obj.live_id)
+            return ok(build_session_report(data_service, session_obj, room))
+        except Exception as e:
+            logger.error(f"/api/mini-program/live-report/session 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/live-events', methods=['GET'])
+    def mini_program_live_events():
+        """开播/下播事件时间线（来自 live_sessions）。query: live_ids 逗号分隔, limit。"""
+        try:
+            live_ids_raw = (request.args.get('live_ids') or '').strip()
+            ids = [x.strip() for x in live_ids_raw.split(',') if x.strip()]
+            limit = max(1, min(int(request.args.get('limit', 50) or 50), 200))
+            db = data_service.get_session()
+            try:
+                q = db.query(LiveSession)
+                if ids:
+                    q = q.filter(LiveSession.live_id.in_(ids))
+                sessions = q.order_by(LiveSession.start_time.desc()).limit(80).all()
+            finally:
+                db.close()
+            avatar_map = {}
+            try:
+                room_ids = list({s.live_id for s in sessions})
+                if room_ids:
+                    rooms_q = db.query(LiveRoom).filter(LiveRoom.live_id.in_(room_ids)).all()
+                    avatar_map = {r.live_id: getattr(r, 'avatar_url', None) for r in rooms_q}
+            except Exception:
+                avatar_map = {}
+            starts = [s.start_time for s in sessions if s.start_time]
+            det_map = _detected_events_map(
+                {s.live_id for s in sessions},
+                (min(starts) - timedelta(minutes=10)) if starts else datetime.now() - timedelta(days=1),
+                datetime.now())
+            events = []
+            for s in sessions:
+                name = s.anchor_name or s.live_id
+                if s.start_time:
+                    hit = _nearest_detected(det_map.get(str(s.live_id)), s.start_time) or s.start_time
+                    events.append({
+                        'ts': hit.timestamp(),
+                        'time': hit.strftime('%Y-%m-%d %H:%M:%S'),
+                        'is_offline': False,
+                        'streamer': name,
+                        'avatar': avatar_map.get(s.live_id),
+                        'live_id': s.live_id,
+                        'session_id': s.id,
+                    })
+                if s.end_time and s.status == 'ended':
+                    events.append({
+                        'ts': s.end_time.timestamp(),
+                        'time': s.end_time.strftime('%Y-%m-%d %H:%M:%S'),
+                        'is_offline': True,
+                        'streamer': name,
+                        'avatar': avatar_map.get(s.live_id),
+                        'live_id': s.live_id,
+                        'session_id': s.id,
+                    })
+            events.sort(key=lambda x: x['ts'], reverse=True)
+            return ok({'list': events[:limit], 'total': len(events[:limit])})
+        except Exception as e:
+            logger.error(f"/api/mini-program/live-events 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/img', methods=['GET'])
+    def mini_program_img_proxy():
+        """抖音图片代理：-sign 图床域名有 Referer 防盗链，小程序 <image> 直连 403。
+        仅放行 douyinpic.com 域名，防止被当开放代理使用。"""
+        from urllib.parse import urlparse
+        import requests as _rq
+        raw = request.args.get('u') or ''
+        if not raw.startswith('https://'):
+            return fail(1, '仅支持https图片')
+        host = urlparse(raw).hostname or ''
+        if not (host == 'douyinpic.com' or host.endswith('.douyinpic.com')
+                or host == 'douyinstatic.com' or host.endswith('.douyinstatic.com')):
+            return fail(1, '不支持的图片域名')
+        try:
+            r = _rq.get(raw, timeout=10, headers={
+                'Referer': 'https://www.douyin.com/',
+                'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                               '(KHTML, like Gecko) Chrome/120.0 Safari/537.36'),
+            })
+            if r.status_code != 200:
+                return fail(1, f'上游{r.status_code}')
+            resp = make_response(r.content)
+            resp.headers['Content-Type'] = r.headers.get('Content-Type', 'image/jpeg')
+            resp.headers['Cache-Control'] = 'public, max-age=3600'
+            return resp
+        except Exception as e:
+            logger.warning(f"图片代理失败 {raw[:80]}: {e}")
+            return fail(1, '图片加载失败')
+
+    @bp.route('/mini-program/run-logs', methods=['GET'])
+    def mini_program_run_logs():
+        """运行日志（订阅消息推送记录）。query: type=live|mic|face|chat|gift|work, limit。"""
+        try:
+            etype = (request.args.get('type') or 'live').strip()
+            limit = request.args.get('limit', 50)
+            from services.push_log import list_push_logs
+            logs = list_push_logs(limit=200, etype=etype) or []
+            items = []
+            # 各类型推送记录的卡片文案（此前不分类型一律写"开播提醒已推送"）
+            type_desc = {
+                'live': '开播提醒已推送', 'mic': '连麦提醒已推送',
+                'face': '人脸提醒已推送', 'chat': '弹幕提醒已推送',
+                'gift': '礼物提醒已推送', 'work': '发布作品提醒已推送',
+                'task': '任务通知已发送',
+            }
+            for i, lg in enumerate(logs[:max(1, min(int(limit or 50), 200))]):
+                import datetime
+                dt = datetime.datetime.fromtimestamp(lg.get('ts') or 0)
+                items.append({
+                    'id': lg.get('ts'),
+                    'time': dt.strftime('%Y-%m-%d %H:%M:%S'),
+                    'streamer': lg.get('streamer') or '',
+                    'desc': (lg.get('streamer') or '主播') + (' 测试推送已发送' if lg.get('source') == 'test' else ' ' + type_desc.get(etype, '提醒已推送')),
+                    'detail': lg.get('detail') or '',
+                    'work_cover': lg.get('work_cover') or '',
+                    'work_publish_time': lg.get('work_publish_time') or '',
+                    'work_avatar': lg.get('work_avatar') or '',
+                    'success': bool(lg.get('success')),
+                    'errmsg': lg.get('errmsg') or '',
+                })
+            return ok({'list': items, 'total': len(items)})
+        except Exception as e:
+            logger.error(f"/api/mini-program/run-logs 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/subscribe/toggle', methods=['POST'])
+    def mini_program_subscribe_toggle():
+        """增量开关某类提醒：{openid, type, enabled}。enabled=false 精确移除该类，不影响其它类型。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            t = (body.get('type') or '').strip()
+            enabled = bool(body.get('enabled'))
+            if not openid or t not in TEMPLATE_IDS:
+                return fail(1, '参数错误')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid) or {}
+                cur = set(rec.get('types') or [])
+                if enabled:
+                    cur.add(t)
+                else:
+                    cur.discard(t)
+                rec['types'] = sorted(cur)
+                rec.setdefault('subscribed_ids', [])
+                rec['updated_at'] = int(time.time())
+                store[openid] = rec
+                _save_store(store)
+            return ok({'openid': openid, 'type': t, 'enabled': enabled, 'types': rec['types']})
+        except Exception as e:
+            logger.error(f"/api/mini-program/subscribe/toggle 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/subscribe/reset-quota', methods=['POST'])
+    def mini_program_reset_quota():
+        """清除通知缓存：重置该用户在服务器的推送配额（credit_count 清零），
+        用于修复本地与服务器额度不一致导致的无法推送问题。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '缺少 openid')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid)
+                if rec is not None:
+                    rec['credit_count'] = 0
+                    rec['updated_at'] = int(time.time())
+                    store[openid] = rec
+                    _save_store(store)
+            return ok({'openid': openid, 'credit_count': 0, 'reset': True})
+        except Exception as e:
+            logger.error(f"/api/mini-program/subscribe/reset-quota 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/behavior-events', methods=['GET'])
+    def mini_program_behavior_events():
+        """行为监控事件（弹幕/礼物等），供运行日志展示。query: type, limit。"""
+        try:
+            etype = (request.args.get('type') or 'chat').strip()
+            limit = request.args.get('limit', 50)
+            from services.behavior_watch import list_events
+            events = list_events(etype, limit)
+            import datetime as _dt
+            items = []
+            for e in events:
+                dt = _dt.datetime.fromtimestamp(e.get('ts') or 0)
+                items.append({
+                    'id': e.get('ts'),
+                    'ts': e.get('ts'),
+                    'time': dt.strftime('%Y-%m-%d %H:%M:%S'),
+                    'user': e.get('user') or '',
+                    'room': e.get('room') or '',
+                    'content': e.get('content') or '',
+                    'success': bool(e.get('success', True)),
+                    'kind': e.get('kind') or '',
+                })
+            return ok({'list': items, 'total': len(items)})
+        except Exception as ex:
+            logger.error(f"/api/mini-program/behavior-events 失败: {ex}")
+            return fail(1, str(ex))
+
+    @bp.route('/mini-program/feature-flags', methods=['GET'])
+    def mini_program_feature_flags():
+        """提醒类型全局功能开关（供小程序端禁用对应功能项）。"""
+        try:
+            return ok({'flags': get_feature_flags()})
+        except Exception as e:
+            logger.error("/api/mini-program/feature-flags 失败: %s" % e)
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/subscribe/streamer', methods=['POST'])
+    def mini_program_subscribe_streamer():
+        """传媒页每主播订阅开关：{openid, streamer_id, subscribed}。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            streamer_id = str(body.get('streamer_id') or '').strip()
+            subscribed = bool(body.get('subscribed'))
+            if not openid or not streamer_id:
+                return fail(1, '缺少 openid 或 streamer_id')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid) or {}
+                ids = [str(x) for x in (rec.get('subscribed_ids') or [])]
+                if subscribed and streamer_id not in ids:
+                    ids.append(streamer_id)
+                if not subscribed and streamer_id in ids:
+                    ids = [x for x in ids if x != streamer_id]
+                rec['subscribed_ids'] = ids
+                rec.setdefault('types', [])
+                rec['updated_at'] = int(time.time())
+                store[openid] = rec
+                _save_store(store)
+            return ok({'openid': openid, 'streamer_id': streamer_id, 'subscribed': subscribed, 'subscribed_ids': ids})
+        except Exception as e:
+            logger.error(f"/api/mini-program/subscribe/streamer 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/tool/unlock-status', methods=['GET'])
+    def mini_program_tool_unlock_status():
+        """隐藏工具（灯牌查询）解锁状态：?openid= 。已验证过密码的用户免再输入。"""
+        openid = (request.args.get('openid') or '').strip()
+        if not openid:
+            return fail(1, '缺少 openid')
+        with _STORE_LOCK:
+            rec = _load_store().get(openid) or {}
+        return ok({'unlocked': bool(rec.get('tool_unlocked'))})
+
+    @bp.route('/mini-program/tool/unlock', methods=['POST'])
+    def mini_program_tool_unlock():
+        """隐藏工具（灯牌查询）密码验证通过后记录：{openid, userToken}。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '缺少 openid')
+            _t = _check_token(openid, body)
+            if _t:
+                return fail(1, _t)
+            with _STORE_LOCK:
+                store = _load_store()
+                rec = store.get(openid) or {}
+                rec['tool_unlocked'] = True
+                rec['updated_at'] = int(time.time())
+                store[openid] = rec
+                _save_store(store)
+            return ok({'openid': openid, 'unlocked': True})
+        except Exception as e:
+            logger.error(f"/api/mini-program/tool/unlock 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/fansclub/resolve', methods=['GET'])
+    def fansclub_resolve():
+        """[自用] 从主页分享链接/短链/sec_uid 中解析出 sec_uid。
+
+        支持：完整 sec_uid 直接返回；含 /user/<sec_uid> 的链接；v.douyin.com 短链（302 展开）。"""
+        key = (request.args.get('key') or '').strip()
+        raw = (request.args.get('q') or '').strip()
+        if not session.get('authenticated') and key != 'czfc-7k2m9x':
+            return fail(1, '未登录')
+        if not raw:
+            return fail(1, '缺少参数 q')
+        import re as _re
+        # 直接就是 sec_uid
+        if _re.match(r'^MS4wLjABAAAA[A-Za-z0-9_-]+$', raw):
+            return ok({'sec_uid': raw})
+        # 文本中提取 sec_uid
+        m = _re.search(r'MS4wLjABAAAA[A-Za-z0-9_-]{20,}', raw)
+        if m:
+            return ok({'sec_uid': m.group(0)})
+        # 抖音号（unique_id）→ sec_uid：iesdouyin v2 游客接口，免 Cookie 免签名
+        if not raw.lower().startswith('http') and not raw.startswith('MS4wLjABAAAA'):
+            try:
+                import requests as _rq2
+                ur = _rq2.get('https://www.iesdouyin.com/web/api/v2/user/info/',
+                              params={'unique_id': raw},
+                              headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'},
+                              timeout=8)
+                ui = ((ur.json() or {}).get('user_info') or {})
+                sec_d = (ui.get('sec_uid') or '').strip()
+                if sec_d:
+                    return ok({'sec_uid': sec_d,
+                               'nickname': ui.get('nickname') or '',
+                               'unique_id': ui.get('unique_id') or raw})
+            except Exception:
+                pass
+        # 短链展开
+        import requests as _rq
+        try:
+            r = _rq.get(raw if raw.startswith('http') else 'https://' + raw,
+                        headers={'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15'},
+                        allow_redirects=False, timeout=8)
+            loc = r.headers.get('Location', '') or ''
+            m = _re.search(r'MS4wLjABAAAA[A-Za-z0-9_-]{20,}', loc)
+            if m:
+                return ok({'sec_uid': m.group(0)})
+        except Exception:
+            pass
+        return fail(1, '无法解析，请粘贴含 sec_uid 的主页链接')
+
+    _ANCHOR_NICK_CACHE = {}
+
+    @bp.route('/fansclub/check', methods=['GET'])
+    def fansclub_check():
+        """[自用] 查指定观众在指定主播直播间的粉丝团灯牌状态。
+
+        参数：user_sec_uid=观众sec_uid（必填）；
+             anchor_sec_uid=主播sec_uid 或 live_id=直播间ID（二选一，自动解析）。
+        需后台登录 session。Cookie 由服务端自动携带。"""
+        # 鉴权：后台登录 session，或携带访问口令（HTML 查询页内嵌）
+        key = (request.args.get('key') or '').strip()
+        if not session.get('authenticated') and key != 'czfc-7k2m9x':
+            return fail(1, '未登录')
+        user_sec = (request.args.get('user_sec_uid') or '').strip()
+        anchor_sec = (request.args.get('anchor_sec_uid') or '').strip()
+        live_id = (request.args.get('live_id') or '').strip()
+        if not anchor_sec and live_id:
+            try:
+                from api.dynamics import _load_cache
+                anchor_sec = ((_load_cache().get('secuid:' + live_id) or {}) or {}).get('sec_uid') or ''
+            except Exception:
+                anchor_sec = ''
+        if not user_sec or not anchor_sec:
+            return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
+        cookie = ''
+        try:
+            ck_path = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), 'data', 'douyin_cookie.txt')
+            with open(ck_path, encoding='utf-8') as f:
+                cookie = f.read().strip()
+        except Exception:
+            pass
+        if not cookie:
+            return fail(1, '未配置抖音 Cookie')
+        try:
+            r = requests.get(
+                'https://live.douyin.com/webcast/user/profile/',
+                params={'aid': '6383', 'device_platform': 'web',
+                        'sec_target_uid': user_sec, 'sec_anchor_id': anchor_sec},
+                headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                         'Referer': 'https://www.douyin.com/', 'Cookie': cookie[:2000]},
+                timeout=(3, 8))
+            data = ((r.json() or {}).get('data') or {})
+            ud = (data.get('user_data') or {})
+            up = (data.get('user_profile') or {})
+            bi = (up.get('base_info') or {})
+            fc = (ud.get('fans_club') or {}).get('data') or {}
+            anchor_total = ((up.get('fans_club') or {}).get('total_fans_count'))
+            joined = int(fc.get('user_fans_club_status') or 0) > 0
+            # 昵称（全空白字符昵称回落抖音号）
+            nick = (ud.get('nickname') or bi.get('nickname') or '').strip()
+            display_id = str(bi.get('display_id') or ud.get('display_id') or '')
+            # 纯空白/隐形填充字符昵称（U+3164 等的 isspace() 为 False，strip 剥不掉）视为空
+            _visible = [c for c in nick if not (c.isspace() or ord(c) in (
+                0x3164, 0x2800, 0x200b, 0x200c, 0x200d, 0xfeff, 0x180e, 0x2060, 0x115f, 0x1160))]
+            if not _visible:
+                nick = display_id or '抖音用户'
+            # 头像（720 优先，退 100）
+            avatar = ''
+            for _avk in ('avatar_medium', 'avatar_thumb'):
+                _ul = ((ud.get(_avk) or {}).get('url_list') or [])
+                if _ul:
+                    avatar = _ul[0]
+                    break
+            # 荣誉等级（badge_image_list content 优先，退 pay_grade.level）
+            honor_level = 0
+            bl = ud.get('badge_image_list') or []
+            if bl:
+                honor_level = int((((bl[0] or {}).get('content') or {}).get('level')) or 0)
+            if not honor_level:
+                honor_level = int((ud.get('pay_grade') or {}).get('level') or 0)
+            # 会员开通状态 + 状态图标（profile 卡片开放区 subscription 块返回当前状态对应图）
+            is_member = bool((ud.get('subscribe') or {}).get('is_member')) or bool((up.get('subscribe_info') or {}).get('is_member'))
+            member_icon = ''
+            for _el in (((up.get('open_area') or {}).get('business_area_v3') or {}).get('top_element_list') or []):
+                if (_el or {}).get('name') != 'subscription':
+                    continue
+                for _p in ((((_el or {}).get('honor_wall_content') or {}).get('honor_wall_bottom_display') or {}).get('pieces') or []):
+                    _ul = ((((_p or {}).get('image_value') or {}).get('image') or {}).get('url_list') or [])
+                    if _ul:
+                        member_icon = _ul[0]
+                        break
+                if member_icon:
+                    break
+            # 主播昵称：webcast 官方接口不含，用 iesdouyin 游客接口取——
+            # 有抖音号(live_id)走 unique_id 精确匹配；贴链接场景拿到的 sec 走 sec_uid 参数。缓存 1h。
+            anchor_nickname = ''
+            try:
+                now_ts = time.time()
+                ckey = str(live_id or anchor_sec)
+                rec = _ANCHOR_NICK_CACHE.get(ckey)
+                if not rec or now_ts - rec[1] > 3600:
+                    _nick = ''
+                    if live_id:
+                        _p = {'unique_id': str(live_id)}
+                    elif anchor_sec:
+                        _p = {'sec_uid': str(anchor_sec)}
+                    else:
+                        _p = None
+                    if _p:
+                        _ir = requests.get(
+                            'https://www.iesdouyin.com/web/api/v2/user/info/',
+                            params=_p,
+                            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'},
+                            timeout=(3, 8))
+                        _nick = str((((_ir.json() or {}).get('user_info') or {}).get('nickname')) or '').strip()
+                    rec = (_nick, now_ts)
+                    _ANCHOR_NICK_CACHE[ckey] = rec
+                anchor_nickname = rec[0]
+            except Exception:
+                anchor_nickname = ''
+            return ok({
+                'joined': joined,
+                'fans_club_status': int(fc.get('user_fans_club_status') or 0),
+                'anchor_nickname': anchor_nickname,
+                'level': int(fc.get('level') or 0),
+                'club_name': fc.get('club_name') or '',
+                'anchor_fans_club_total': anchor_total,
+                'nickname': nick,
+                'display_id': display_id,
+                'avatar': avatar,
+                'honor_level': honor_level,
+                'is_member': is_member,
+                'member_icon': member_icon,
+            })
+        except Exception as e:
+            logger.warning(f'fansclub check 失败: {e}')
+            return fail(1, '查询失败')
+
+    @bp.route('/mini-program/subscribe/streamers', methods=['GET'])
+    def mini_program_subscribe_streamers():
+        """查询某用户订阅的主播列表。?openid="""
+        openid = (request.args.get('openid') or '').strip()
+        if not openid:
+            return fail(1, '缺少 openid')
+        with _STORE_LOCK:
+            store = _load_store()
+        rec = store.get(openid) or {}
+        return ok({'subscribed_ids': [str(x) for x in (rec.get('subscribed_ids') or [])]})
+
+    @bp.route('/mini-program/home-order', methods=['GET'])
+    def mini_program_home_order():
+        """首页主播展示顺序（后台面板配置，小程序只读）。"""
+        from api.rooms import _load_home_order
+        return ok({'order': _load_home_order()})
+
+    @bp.route('/mini-program/live-report/contributor', methods=['GET'])
+    def live_report_contributor():
+        """贡献榜用户明细：送了什么礼物/数量/价值 + 最近弹幕。query: session_id, user_id"""
+        try:
+            session_id = request.args.get('session_id')
+            user_id = (request.args.get('user_id') or '').strip()
+            if not session_id or not user_id:
+                return fail(1, '缺少 session_id 或 user_id')
+            db = data_service.get_session()
+            try:
+                gifts = (db.query(GiftMessage)
+                         .filter(GiftMessage.live_session_id == int(session_id),
+                                 GiftMessage.user_id == user_id)
+                         .all())
+                chats = (db.query(ChatMessage)
+                         .filter(ChatMessage.live_session_id == int(session_id),
+                                 ChatMessage.user_id == user_id)
+                         .order_by(ChatMessage.created_at.desc())
+                         .limit(20).all())
+            finally:
+                db.close()
+
+            agg = {}
+            order = []
+            for g in gifts:
+                key = g.gift_name or '未知礼物'
+                if key not in agg:
+                    agg[key] = {'gift_name': key, 'gift_count': 0, 'total_value': 0.0}
+                    order.append(key)
+                agg[key]['gift_count'] += int(g.gift_count or 0)
+                agg[key]['total_value'] += float(g.total_value or 0)
+            gift_list = sorted(agg.values(), key=lambda x: x['total_value'], reverse=True)
+
+            nickname = gifts[0].user_name if gifts else (chats[0].user_name if chats else user_id)
+            return ok({
+                'user_id': user_id,
+                'nickname': nickname,
+                'gifts': gift_list,
+                'gift_total_value': sum(x['total_value'] for x in gift_list),
+                'chats': [
+                    {'content': c.content, 'time': _iso(c.created_at), 'type': c.message_type or 'chat'}
+                    for c in reversed(chats)
+                ],
+            })
+        except Exception as e:
+            logger.error(f"/api/mini-program/live-report/contributor 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/live-report/pk-report', methods=['GET'])
+    def pk_report():
+        """PK 战报。DouyinLiveHub 未采集 PK，返回空列表。"""
+        return ok({'battles': [], 'total': 0, 'list': []})
+
+    return bp
+

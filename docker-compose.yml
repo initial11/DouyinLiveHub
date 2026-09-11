@@ -92,6 +92,14 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
+      # 1.6G 小内存机器防 OOM：压低 MySQL 常驻内存（省约 250M）
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=64M
+      - --innodb-log-file-size=32M
+      - --max-connections=40
+      - --table-open-cache=200
+      - --skip-name-resolve
+      - --binlog-expire-logs-seconds=259200
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root123}"]
       interval: 10s

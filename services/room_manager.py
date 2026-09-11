@@ -4,6 +4,7 @@
 """
 import threading
 import time
+from datetime import datetime
 from typing import Dict, Optional
 
 import config
@@ -11,6 +12,13 @@ from services.data_service import DataService
 from models.database import LiveRoom, get_china_now
 from utils.logger import get_logger
 from utils import apply_jitter
+
+# 订阅消息通知（开播等事件触发）。api.mini_program 模块提供 notify_event。
+# 用 try/except 兜底：模块不存在或导入失败不影响监控主流程。
+try:
+    from api.mini_program import notify_event
+except Exception:
+    notify_event = None
 
 logger = get_logger("room_manager")
 
@@ -158,6 +166,20 @@ class MonitoredRoom:
                 elif is_live is False:
                     # 主播已下播，结束场次
                     logger.info(f"[{self.live_id}] 主播已下播，结束场次: session_id={current_session.id}")
+                    # 下播粉丝数：用于计算本场新增粉丝
+                    try:
+                        from api.dynamics import get_anchor_follower_count
+                        _fol = get_anchor_follower_count(self.live_id)
+                        if _fol:
+                            self.manager.data_service.update_session_follower_end(current_session.id, _fol)
+                    except Exception as _e:
+                        logger.warning(f"[{self.live_id}] 获取下播粉丝数失败: {_e}")
+                    try:
+                        from services.behavior_watch import flush_session_gifts, flush_session_chats
+                        flush_session_gifts(self.live_id, current_session.id, self.anchor_name if hasattr(self, 'anchor_name') else '')
+                        flush_session_chats(self.live_id, current_session.id, self.anchor_name if hasattr(self, 'anchor_name') else '')
+                    except Exception as _e:
+                        logger.warning(f"[{self.live_id}] 检测总结失败: {_e}")
                     self.manager.data_service.end_live_session(
                         current_session.id,
                         peak_viewer_count=current_session.peak_viewer_count
@@ -365,6 +387,34 @@ class MonitoredRoom:
                 )
             logger.info(f"房间 {self.live_id} 监控线程已退出")
 
+    def _notify_subscribers(self, etype: str, detail: str = ""):
+        """订阅消息通知入口（开播/连麦/人脸/弹幕/礼物等事件）。任何异常都不影响监控。"""
+        if notify_event is None:
+            return
+        try:
+            anchor_name = getattr(self, 'anchor_name', None)
+            room = self.manager.data_service.get_live_room(self.live_id)
+            if room and getattr(room, 'anchor_name', None):
+                anchor_name = room.anchor_name
+            # 开播通知带真实直播主题（reflow 接口 room.title），取不到时回退默认文案
+            title = None
+            if etype == 'live' and self.fetcher:
+                try:
+                    title = self.fetcher.get_room_title()
+                except Exception:
+                    title = None
+            notify_event(
+                etype,
+                streamer_name=anchor_name or self.live_id,
+                streamer_id=self.live_id,
+                detail=detail,
+                title=title,
+                # 开播通知的时间字段显示检测命中时刻（带秒），与场次记录口径一致
+                event_time=getattr(self, 'detected_live_at', None) if etype == 'live' else None,
+            )
+        except Exception as e:
+            logger.debug(f"[{self.live_id}] 订阅通知触发失败({etype}): {e}")
+
     def _poll_room_status(self) -> bool:
         """
         轮询直播间状态，等待主播开播（无限轮询直到开播或手动停止）
@@ -375,56 +425,137 @@ class MonitoredRoom:
         logger.info(f"房间 {self.live_id} 开始轮询直播状态（等待主播开播）")
 
         poll_count = 0
+        # enter 复活（2026-09-05，全新 ttwid 裸调方案）后重新加入检测热路径：
+        # enter 是跨场次权威源（web_rid 永不轮换，新场次开播即返回新场次号），
+        # 与 reflow 同场次快检互补。每周期都查（请求已验证可持续，200-500ms）
+        ENTER_CONFIRM_EVERY = 1
+        # 直播间页面权威检测节流：页面通道对「同房间高频抓取」下发 6KB
+        # 验证码页（per-room 降级，实测 ~1 次/秒 持续抓 5 分钟即触发，
+        # 触发后数小时不恢复）。enter 复活后页面仅剩兜底价值，保持 5min/房间。
+        PAGE_CHECK_INTERVAL = 300          # 单房间页面检测最小间隔（秒）
+        _last_page_check_ts = 0.0
+
+        # 复用同一个 fetcher，缓存 room_id / ttwid，避免每次轮询都重新解析（机房 IP 下会触发限流）
+        temp_fetcher = DouyinLiveWebFetcher(self.live_id)
+        # 检测命中时刻：开播记录显示「检测到开播」的时间（早于 WS 建立，与竞品口径一致）
+        self.detected_live_at = None
+        # 轮询确认走单次 enter 尝试：3 次重试在限流期会阻塞单周期 15-25s，
+        # 拖慢快检/权威检测节奏；漏检由这两层兜底，无需在这里死磕
+        temp_fetcher._ENTER_API_MAX_RETRIES = 1
 
         while not self.shutdown_event.is_set():
+            is_live = None
             try:
-                # 创建临时 fetcher 用于检测状态
-                temp_fetcher = DouyinLiveWebFetcher(self.live_id)
-                is_live = temp_fetcher.get_room_status()
-
-                # get_room_status 返回 True 表示正在直播
-                if is_live:
-                    logger.info(f"房间 {self.live_id} 检测到正在直播，准备连接")
+                # 1) reflow 快检：同一场次内秒级发现（免 Cookie 裸请求，亚秒级响应）。
+                #    注意它钉在缓存 room_id 上——抖音每场直播换 room_id，跨场次检测不可依赖它
+                reflow_first = temp_fetcher._reflow_is_live()
+                if reflow_first is True:
+                    logger.info(f"房间 {self.live_id} reflow 快检命中开播")
+                    self.detected_live_at = datetime.now()
+                    try:
+                        self.manager.data_service.log_system_event(
+                            self.live_id, 'detected', '检测命中开播',
+                            anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None)
+                    except Exception:
+                        pass
                     self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        '检测到开播，准备连接...'
+                        self.live_id, 'offline', '检测到开播，准备连接...'
                     )
-                    self.manager.data_service.log_system_event(
-                        self.live_id,
-                        'detected',
-                        '检测到主播开播，准备重新连接',
-                        anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None
-                    )
+                    self._notify_subscribers('live', '主播开播了，快来看看')
                     return True
-                elif is_live is False:
-                    self.check_and_end_session_if_offline("轮询确认主播未开播")
-                    poll_count += 1
-                    error_msg = '主播未开播，等待开播中...'
-                    self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        error_msg
-                    )
-                    logger.debug(f"房间 {self.live_id} 未开播，继续等待... (第{poll_count}次检测)")
-                else:
-                    poll_count += 1
-                    error_msg = (
-                        getattr(self.fetcher, "status_error_message", None)
-                        or "直播间状态检测失败，等待重试..."
-                    )
-                    self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        error_msg
-                    )
-                    logger.debug(f"房间 {self.live_id} 状态检测失败，继续等待... (第{poll_count}次检测)")
+
+                # 2) 直播间页面权威检测（低频兜底）：页面 status_str 跨场次权威
+                #    （web_rid 永不轮换，页面随新场次自动更新 roomId），且免 Cookie
+                #    免签名。但页面通道对同房间高频抓取会下发验证码页（per-room
+                #    降级数小时），因此只在两种情况打页面：
+                #    a) 距上次页面检测超过 PAGE_CHECK_INTERVAL 的例行兜底
+                #    b) reflow 快检失联（None，场次号失效的信号）——这正是跨场次
+                #       场景（主播换了场次号重新开播），需要页面立即给出新场次号
+                profile_rid = None
+                now_ts = time.time()
+                need_page = (
+                    now_ts - _last_page_check_ts >= PAGE_CHECK_INTERVAL
+                    or reflow_first is None
+                )
+                if need_page:
+                    _last_page_check_ts = now_ts
+                    profile_rid = temp_fetcher.check_live_page()
+                    if profile_rid:
+                        logger.info(f"房间 {self.live_id} 直播间页面权威检测命中开播（room_id={profile_rid}）")
+                        self.detected_live_at = self.detected_live_at or datetime.now()
+                        try:
+                            self.manager.data_service.log_system_event(
+                                self.live_id, 'detected', '检测命中开播',
+                                anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None)
+                        except Exception:
+                            pass
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id, 'offline', '检测到开播，准备连接...'
+                        )
+                        self._notify_subscribers('live', '主播开播了，快来看看')
+                        return True
+
+                # enter 权威检测（每周期）：reflow/页面都说未开播后，用 enter
+                # （全新 ttwid 裸调，跨场次权威）最终确认。实测 200-500ms 稳定
+                # 返回，每房间每 2-3 秒一次完全可持续；避免的唯一坑是它自身的
+                # 重试——确认路径单次尝试即可，漏了下一周期 2s 后再来
+                if reflow_first is False or profile_rid is False:
+                    is_live = None
+                    try:
+                        temp_fetcher._ENTER_API_MAX_RETRIES = 1
+                        enter_data = temp_fetcher._fetch_room_info_from_enter_api()
+                        if enter_data is not None:
+                            # room_status: 0=直播中, 2=已结束（接口原语义）
+                            is_live = (enter_data.get('room_status') == 0)
+                    except Exception:
+                        is_live = None
+
+                    if is_live:
+                        logger.info(f"房间 {self.live_id} enter 权威检测命中开播")
+                        self.detected_live_at = self.detected_live_at or datetime.now()
+                        try:
+                            self.manager.data_service.log_system_event(
+                                self.live_id, 'detected', '检测命中开播',
+                                anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None)
+                        except Exception:
+                            pass
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id, 'offline', '检测到开播，准备连接...'
+                        )
+                        self._notify_subscribers('live', '主播开播了，快来看看')
+                        return True
+                    elif is_live is False:
+                        # 双权威源一致确认未开播：跳过后续，直接进入下一轮询
+                        has_session = False
+                        try:
+                            has_session = self.manager.data_service.get_current_live_session(self.live_id) is not None
+                        except Exception:
+                            has_session = False
+                        if has_session:
+                            self.check_and_end_session_if_offline("reflow/enter 确认未开播")
+                        poll_count += 1
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id,
+                            'offline',
+                            '主播未开播，等待开播中...'
+                        )
+                        logger.debug(f"房间 {self.live_id} 未开播，快检继续... (第{poll_count}次)")
+                    else:
+                        # enter 失联（None，罕见）：下一轮 2s 快速重试
+                        poll_count += 1
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id,
+                            'offline',
+                            '直播间状态检测失败，等待重试...'
+                        )
+                        logger.debug(f"房间 {self.live_id} 状态检测失败，继续等待... (第{poll_count}次检测)")
 
             except Exception as e:
                 logger.debug(f"房间 {self.live_id} 轮询状态时出错: {e}")
 
-            # 等待指定间隔后再次检测（应用抖动）
-            poll_interval = apply_jitter(config.MONITOR_STATUS_POLL_INTERVAL)
+            # 等待后再次检测：查询失败(None)用 2s 快速重试（限流恢复后尽快看到开播）；
+            # 正常结果固定配置间隔——开播检测路径不应用抖动，降低平均检测延迟
+            poll_interval = 2 if is_live is None else max(1, config.MONITOR_STATUS_POLL_INTERVAL)
             for _ in range(poll_interval):
                 if self.shutdown_event.is_set():
                     logger.info(f"房间 {self.live_id} 轮询被手动停止")
@@ -461,7 +592,7 @@ class MonitoredRoom:
         :return: 是否成功结束场次
         """
         # 优先使用 fetcher 的方法（如果存在且有活跃场次）
-        if self.fetcher and self.fetcher.current_session_id:
+        if self.fetcher and getattr(self.fetcher, 'current_session_id', None):
             return self.fetcher._end_current_session(reason=reason)
 
         # 如果没有 fetcher，使用 data_service 直接结束场次
@@ -469,6 +600,14 @@ class MonitoredRoom:
         current_session = data_service.get_current_live_session(self.live_id)
         if current_session:
             session_id = current_session.id
+            # 下播粉丝数：用于计算本场新增粉丝
+            try:
+                from api.dynamics import get_anchor_follower_count
+                _fol = get_anchor_follower_count(self.live_id)
+                if _fol:
+                    data_service.update_session_follower_end(session_id, _fol)
+            except Exception as _e:
+                logger.warning(f"[{self.live_id}] 获取下播粉丝数失败: {_e}")
             success = data_service.end_live_session(session_id)
             if success:
                 logger.info(f"[{self.live_id}] 结束直播场次: session_id={session_id}, 原因={reason}")
@@ -546,7 +685,8 @@ class MonitoredRoom:
                            user_avatar: str = None,
                            gender: int = None, follower_count: int = None,
                            following_count: int = None, age_range: int = None,
-                           fans_club_level: int = None, user_level: int = None):
+                           fans_club_level: int = None, user_level: int = None,
+                           honor_icon: str = None, user_sec_uid: str = None):
         """更新用户贡献"""
         if user_id not in self.user_contributions:
             self.user_contributions[user_id] = {
@@ -556,7 +696,9 @@ class MonitoredRoom:
                 'gift_count': 0,
                 'like_count': 0,
                 'fans_club_level': fans_club_level or 0,
-                'user_level': user_level or 0
+                'user_level': user_level or 0,
+                'honor_icon': honor_icon or None,
+                'user_sec_uid': user_sec_uid or None
             }
             logger.debug(f"[新贡献用户] {user_id}={user_name}, avatar={user_avatar}, gift_value={gift_value}")
         else:
@@ -570,6 +712,10 @@ class MonitoredRoom:
                 self.user_contributions[user_id]['fans_club_level'] = fans_club_level
             if user_level and user_level > 0:
                 self.user_contributions[user_id]['user_level'] = user_level
+            if honor_icon:
+                self.user_contributions[user_id]['honor_icon'] = honor_icon
+            if user_sec_uid:
+                self.user_contributions[user_id]['user_sec_uid'] = user_sec_uid
             if old_name != user_name or old_avatar != user_avatar:
                 logger.debug(f"[更新用户信息] {user_id}: {old_name} -> {user_name}, avatar: {old_avatar} -> {user_avatar}")
 
@@ -594,7 +740,9 @@ class MonitoredRoom:
             following_count=following_count,
             age_range=age_range,
             fans_club_level=fans_club_level,
-            user_level=user_level
+            user_level=user_level,
+            honor_icon=honor_icon,
+            user_sec_uid=user_sec_uid
         )
 
     def get_contribution_rank(self, limit: int = 100) -> list:
@@ -752,6 +900,31 @@ class RoomManager:
 
             self.active_rooms[live_id] = monitored_room
             logger.info(f"添加监控房间: live_id={live_id}")
+
+            # 后台补全主播信息（昵称/头像，资料接口）：未开播的新房间不会触发 WS 连接，
+            # on_open 的主播信息更新要等开播才执行，头像必须在这里填充；
+            # 恢复归档房间时同样刷新一次，顺带同步最新头像
+            def _fill_anchor_info(lid):
+                try:
+                    from api.dynamics import _fetch_anchor_profile
+                    profile = _fetch_anchor_profile(lid)
+                    if profile:
+                        updates = {}
+                        if profile.get('nickname'):
+                            updates['anchor_name'] = profile['nickname']
+                        if profile.get('avatar'):
+                            updates['avatar_url'] = profile['avatar']
+                        if updates:
+                            self.data_service.update_live_room(lid, **updates)
+                            logger.info(
+                                f"[{lid}] 已补全主播信息: {profile.get('nickname') or ''} "
+                                f"头像={'已获取' if profile.get('avatar') else '缺失'}"
+                            )
+                except Exception as e:
+                    logger.warning(f"[{lid}] 补全主播信息失败: {e}")
+
+            threading.Thread(target=_fill_anchor_info, args=(live_id,),
+                             daemon=True, name=f'fill-anchor-{live_id}').start()
             return live_id
 
     def remove_room(self, live_id: str) -> bool:

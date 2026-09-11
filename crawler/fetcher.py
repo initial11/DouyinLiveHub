@@ -12,6 +12,7 @@
 import codecs
 import gzip
 import hashlib
+import json
 import os
 import random
 import re
@@ -38,6 +39,45 @@ import config
 # 获取JS文件路径（相对于crawler模块）
 JS_DIR = os.path.join(os.path.dirname(__file__), 'js')
 
+# room_id 文件级缓存（web_rid -> 数字房间号）：跨进程重启复用，省去 enter 解析。
+# enter 接口在机房 IP 下限流严重（空响应 + 重试动辄数秒），重启/重连时直接命中缓存。
+# enter 每次成功都会回写刷新，房间号变更可在下一个 enter 周期（约 30s）自愈。
+_ROOM_ID_CACHE_PATH = os.path.join(os.path.dirname(JS_DIR), '..', 'data', 'room_id_cache.json')
+_ROOM_ID_CACHE_TTL = 7 * 24 * 3600
+_ROOM_ID_CACHE_LOCK = threading.Lock()
+
+
+def _load_room_id_cache():
+    try:
+        with open(_ROOM_ID_CACHE_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _cache_get_room_id(web_rid):
+    with _ROOM_ID_CACHE_LOCK:
+        rec = _load_room_id_cache().get(str(web_rid)) or {}
+        if rec.get('room_id') and time.time() - (rec.get('ts') or 0) <= _ROOM_ID_CACHE_TTL:
+            return str(rec['room_id'])
+    return None
+
+
+def _cache_put_room_id(web_rid, room_id):
+    if not web_rid or not room_id:
+        return
+    try:
+        with _ROOM_ID_CACHE_LOCK:
+            cache = _load_room_id_cache()
+            cache[str(web_rid)] = {'room_id': str(room_id), 'ts': int(time.time())}
+            os.makedirs(os.path.dirname(_ROOM_ID_CACHE_PATH), exist_ok=True)
+            tmp = _ROOM_ID_CACHE_PATH + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(cache, f, ensure_ascii=False)
+            os.replace(tmp, _ROOM_ID_CACHE_PATH)
+    except Exception:
+        pass
+
 
 def execute_js(js_file: str):
     """
@@ -50,6 +90,157 @@ def execute_js(js_file: str):
 
     ctx = execjs.compile(js_code)
     return ctx
+
+
+# 进程级 V8 签名上下文缓存：签名脚本（a_bogus.js / sign.js）只 eval 一次，
+# 后续调用直接在内存中的 V8 实例上执行。
+# 背景：旧实现每次签名 execjs.compile（fork 一个 node 子进程，峰值内存几十 MB）
+# 或重建 MiniRacer 实例（重复 eval 480KB 脚本）。多房间轮询重试下 node 进程
+# 持续高频 spawn，1.5GB 小内存机器被换页风暴拖到整机假死（2026-09-02 19:30 事故）。
+# MiniRacer 上下文非线程安全，统一用全局锁串行化（单次签名计算 <1ms，不构成瓶颈）。
+_JS_CTX_LOCK = threading.Lock()
+_JS_CTX_CACHE = {}
+
+
+def _get_mini_ctx(script_file):
+    ctx = _JS_CTX_CACHE.get(script_file)
+    if ctx is None:
+        with open(script_file, 'r', encoding='utf-8') as f:
+            script = f.read()
+        ctx = MiniRacer()
+        ctx.eval(script)
+        _JS_CTX_CACHE[script_file] = ctx
+    return ctx
+
+
+def call_mini_fn(script_file, fn, *args):
+    """在缓存的 V8 上下文中调用签名函数（线程安全）。"""
+    with _JS_CTX_LOCK:
+        ctx = _get_mini_ctx(script_file)
+        return ctx.call(fn, *args)
+
+
+# 资料接口（profile/other）全局限速：所有房间共享一个限流桶。
+# 实测该域在机房 IP 下有域级限流（HTTP 200 空响应）：轮询间隔 90s 时代
+# 每天约 4k 次全天稳定；轮询间隔 2s 后一小时近万次即触发限流。
+# 因此采用令牌跳过制（拿不到令牌本轮直接跳过，不阻塞轮询线程）：
+# - 全局相邻请求至少间隔自适应的 gap（默认 2s，11 房间轮转 ~22s）
+# - 空响应 => gap ×1.5 自动拉大（最高 10s）主动降速自保；
+#   连续成功 => gap 缓慢回落到下限恢复检测速度
+# - 连续 _PROFILE_EMPTY_LIMIT 次空响应 => 域已限流，全局暂停 _PROFILE_PAUSE 秒
+# 同场次开播检测由 reflow 快检（amemv 独立桶，每 2-4s）承担，不依赖资料接口。
+# 下限 1.0s 的依据：10 房间共享令牌桶（60 次/分钟，约为限流阈值 4k/日 的 2%，
+# 且历史上 2s 节奏全天稳定）；任何一次空响应立即弹回 ≥1.5s，连续空响应触发全局暂停，
+# 不会停留在高风险区间。
+_PROFILE_API_GAP = [1.0]          # 当前自适应间隔（秒）
+_PROFILE_API_GAP_FLOOR = 1.0      # 健康时的下限
+_PROFILE_API_GAP_CEIL = 10.0      # 空响应退避的上限
+_PROFILE_EMPTY_LIMIT = 3
+_PROFILE_PAUSE = 90
+_PROFILE_API_LOCK = threading.Lock()
+_PROFILE_API_LAST_TS = [0.0]
+_PROFILE_EMPTY_STREAK = [0]
+_PROFILE_PAUSE_UNTIL = [0.0]
+
+
+# ---------------------------------------------------------------------------
+# 活跃 ttwid 管理（2026-09-05）
+#
+# 根因发现：机房 IP 上 enter 接口 0 成功不是 IP 限流，而是配置里的旧 ttwid
+# 被抖音拉黑。ttwid.bytedance.com 的注册接口可实时签发全新 ttwid（免登录、
+# 每次都是干净身份），新 ttwid 裸调 enter 6/6 房间成功。
+# 这里维护进程级 ttwid：注册后反复使用（正常可用数小时），enter 空响应
+# 即视为该 ttwid 失效，弃用并重新注册（注册冷却 60s 防刷）。
+# ---------------------------------------------------------------------------
+_TTWID_LOCK = threading.Lock()
+_active_ttwid = ['']
+_ttwid_dead_at = [0.0]     # 上次判死时间，用于注册冷却
+
+
+def _register_ttwid():
+    """向 ttwid.bytedance.com 注册一个全新 ttwid（免登录设备标识）。"""
+    try:
+        body = json.dumps({
+            "region": "cn", "aid": 1768, "needFid": False,
+            "service": "www.douyin.com",
+            "migrate_info": {"ticket": "", "source": "node"},
+            "cbUrlProtocol": "https", "union": True,
+        }).encode()
+        resp = requests.post(
+            'https://ttwid.bytedance.com/ttwid/union/register/',
+            data=body,
+            headers={'Content-Type': 'application/json'},
+            timeout=8)
+        m = re.search(r'ttwid=([^;]+)', resp.headers.get('Set-Cookie', ''))
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return ''
+
+
+def _get_active_ttwid():
+    """取当前活跃 ttwid；没有或刚被拉黑则重新注册（60s 冷却内回退用旧值）。"""
+    with _TTWID_LOCK:
+        now = time.time()
+        if _active_ttwid[0]:
+            return _active_ttwid[0]
+        # 冷却：上次判死 60s 内不重复注册，防止连环空响应刷注册接口
+        if now - _ttid_dead_at_cooldown_helper() < 60:
+            return ''
+        t = _register_ttwid()
+        if t:
+            _active_ttwid[0] = t
+        return t
+
+
+def _ttid_dead_at_cooldown_helper():
+    return _ttwid_dead_at[0]
+
+
+def _invalidate_ttwid():
+    """enter 空响应时调用：弃用当前 ttwid（下次 _get_active_ttwid 会重注册）。"""
+    with _TTWID_LOCK:
+        if _active_ttwid[0]:
+            _ttwid_dead_at[0] = time.time()
+            _active_ttwid[0] = ''
+            get_logger('liveMan', '').debug('ttwid 已失效，enter 下次调用将重新注册')
+
+
+def _profile_api_acquire():
+    """尝试获取一次资料接口请求令牌：间隔不足或处于限流退避期返回 False（跳过）。"""
+    with _PROFILE_API_LOCK:
+        now = time.time()
+        if now < _PROFILE_PAUSE_UNTIL[0]:
+            return False
+        if now < _PROFILE_API_LAST_TS[0] + _PROFILE_API_GAP[0]:
+            return False
+        _PROFILE_API_LAST_TS[0] = now
+        return True
+
+
+def _profile_api_report(ok):
+    """回报资料接口响应健康度；空响应时自适应拉大间隔，连续空响应触发全局暂停。"""
+    with _PROFILE_API_LOCK:
+        if ok:
+            _PROFILE_EMPTY_STREAK[0] = 0
+            # 平稳回落（线性 0.25s），比退避慢：限流恢复期保持谨慎
+            if _PROFILE_API_GAP[0] > _PROFILE_API_GAP_FLOOR:
+                _PROFILE_API_GAP[0] = max(_PROFILE_API_GAP_FLOOR,
+                                           _PROFILE_API_GAP[0] - 0.25)
+            return
+        _PROFILE_EMPTY_STREAK[0] += 1
+        # 单次空响应就先降速：限流信号越早响应，越不容易烧穿整个域。
+        # 下限抬高到 1.5s：空响应说明域开始紧张，不许留在 1.0s 高速档
+        _PROFILE_API_GAP[0] = min(_PROFILE_API_GAP_CEIL,
+                                   max(_PROFILE_API_GAP[0] * 1.5, 1.5))
+        if _PROFILE_EMPTY_STREAK[0] >= _PROFILE_EMPTY_LIMIT:
+            _PROFILE_PAUSE_UNTIL[0] = time.time() + _PROFILE_PAUSE
+            _PROFILE_EMPTY_STREAK[0] = 0
+            log = get_logger("profile_api")
+            log.warning(
+                f"资料接口连续空响应，全局暂停 {_PROFILE_PAUSE}s 等待限流恢复"
+            )
 
 
 @contextmanager
@@ -85,15 +276,9 @@ def generateSignature(wss, script_file=None):
     md5.update(param.encode())
     md5_param = md5.hexdigest()
 
-    with codecs.open(script_file, 'r', encoding='utf8') as f:
-        script = f.read()
-
-    ctx = MiniRacer()
-    ctx.eval(script)
-
+    # 进程级缓存上下文：不再每次读取 480KB 脚本 + 重建 V8 实例
     try:
-        signature = ctx.call("get_sign", md5_param)
-        return signature
+        return call_mini_fn(script_file, "get_sign", md5_param)
     except Exception as e:
         log = get_logger("signature")
         log.error(f"签名生成失败: {e}")
@@ -125,6 +310,10 @@ class DouyinLiveWebFetcher:
         'WebcastEmojiChatMessage',
     }
 
+    # enter 接口在机房 IP 下偶发限流（返回 200 空响应），带退避重试以提升稳定性
+    _ENTER_API_MAX_RETRIES = 3
+    _ENTER_API_RETRY_DELAY = 1
+
     def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None):
         """
         直播间弹幕抓取对象
@@ -142,6 +331,7 @@ class DouyinLiveWebFetcher:
         self.abogus_file = abogus_file
         self.__ttwid = None
         self.__room_id = None
+        self.last_room_title = None  # 状态轮询顺带缓存的直播主题（开播通知用）
         self._cached_anchor_name = None  # 缓存主播名字
         self._cached_anchor_id = None    # 缓存主播ID
         self.session = requests.Session()
@@ -156,6 +346,10 @@ class DouyinLiveWebFetcher:
         self._ws_last_data_at = None
         self._ws_last_business_at = None
         self.live_id = live_id
+        # 文件级缓存优先：命中则跳过 enter 解析（限流重灾区），重启/重连即刻就绪
+        cached_rid = _cache_get_room_id(self.live_id)
+        if cached_rid:
+            self.__room_id = cached_rid
         self.host = "https://www.douyin.com/"
         self.live_url = "https://live.douyin.com/"
         self.user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
@@ -280,14 +474,118 @@ class DouyinLiveWebFetcher:
             self.__ttwid = response.cookies.get('ttwid')
             return self.__ttwid
 
+    def _fetch_room_info_from_enter_api(self):
+        """
+        通过 /webcast/room/web/enter/ 接口获取直播间信息。
+
+        2026-09-05 重大修复：机房 IP 上 enter 从部署起 0 成功（累计 7000+ 空响应），
+        根因不是 IP 被限流，而是**陈旧 ttwid 被抖音拉黑**——实测同一 IP 用
+        ttwid.bytedance.com 实时注册的全新 ttwid 裸调（无 a_bogus、无其他 Cookie）
+        6/6 房间全部成功（200~490ms，含 status/nickname/sec_uid/avatar/场次号）。
+        方案来自开源项目 blive-monitor（github.com/racheko-lab/blive-monitor）。
+        现流程：优先用进程级缓存的活跃 ttwid（失败即弃）；ttwid 失效时
+        自动重新注册（冷却 60s 防注册接口被刷）。
+
+        整体截止时间：全路径单次 enter 成本封顶 ~7s（含所有重试），防止任何
+        调用方被重试拖住几十秒——那是开播检测延迟的放大器。
+        :return: 接口返回的 data 字典，失败返回 None
+        """
+        last_err = None
+        deadline = time.time() + 7  # 单次调用整体预算 7s
+        for attempt in range(1, self._ENTER_API_MAX_RETRIES + 1):
+            try:
+                # 活跃 ttwid（进程级缓存；失败过的会被清空触发重注册）
+                ttwid = _get_active_ttwid()
+                params = {
+                    'aid': '6383', 'app_name': 'douyin_web', 'live_id': '1',
+                    'device_platform': 'web', 'language': 'zh-CN',
+                    'browser_language': 'zh-CN', 'browser_platform': 'Win32',
+                    'browser_name': 'Chrome', 'browser_version': '130.0.0.0',
+                    'web_rid': str(self.live_id),
+                }
+                url = 'https://live.douyin.com/webcast/room/web/enter/?' + urllib.parse.urlencode(params)
+                headers = {
+                    'User-Agent': self.user_agent,
+                    'Accept': 'application/json',
+                    'Referer': f'https://live.douyin.com/{self.live_id}',
+                    'Cookie': f'ttwid={ttwid}',
+                }
+                # 裸请求走独立 session：主 session 挂着旧 ttwid 等历史 Cookie，
+                # 混入 enter 请求反而触发风控（blive-monitor 方案=纯净 ttwid）
+                resp = requests.get(url, headers=headers, timeout=(3, 5))
+                if not resp.text:
+                    last_err = f"空响应 (status={resp.status_code})"
+                    # 空响应=当前 ttwid 被拉黑：立即弃用并重注册（下一尝试生效）
+                    _invalidate_ttwid()
+                else:
+                    data = resp.json().get('data')
+                    if data and isinstance(data, dict):
+                        # 自愈：enter 成功返回时刷新 room_id 缓存（主播更换房间后
+                        # 旧缓存会在下一个 enter 周期被纠正，约 30s）
+                        try:
+                            fresh_rid = str(data.get('enter_room_id') or '')
+                            if fresh_rid and fresh_rid != self.__room_id:
+                                self.__room_id = fresh_rid
+                                _cache_put_room_id(self.live_id, fresh_rid)
+                            # 顺带收割 sec_uid：资料接口权威检测只读缓存，
+                            # 依赖此处写入（避免检测路径内联 enter 被限流拖垮）
+                            sec_uid = str(((data.get('user') or {}).get('sec_uid')) or '')
+                            if sec_uid:
+                                from api.dynamics import _load_cache as _lc, _save_cache as _sc
+                                c = _lc()
+                                if (c.get('secuid:' + str(self.live_id)) or {}).get('sec_uid') != sec_uid:
+                                    c['secuid:' + str(self.live_id)] = {'sec_uid': sec_uid, 'ts': int(time.time())}
+                                    _sc(c)
+                        except Exception:
+                            pass
+                        return data
+                    last_err = f"数据异常 (status={resp.status_code}, len={len(resp.text)}): {resp.text[:120]}"
+            except Exception as e:
+                last_err = str(e)
+            if attempt < self._ENTER_API_MAX_RETRIES:
+                if time.time() >= deadline:
+                    self.log.warning(f"enter 接口整体超时放弃（第 {attempt} 次尝试后）: {last_err}")
+                    break
+                self.log.warning(f"enter 接口第 {attempt} 次尝试失败（{last_err}），{self._ENTER_API_RETRY_DELAY}s 后重试")
+                time.sleep(min(self._ENTER_API_RETRY_DELAY, max(0, deadline - time.time())))
+            else:
+                if time.time() >= deadline:
+                    last_err = f"{last_err}（整体超时）"
+        self.log.warning(f"enter 接口最终失败（已重试 {attempt} 次）: {last_err}")
+        return None
+
+    def _get_room_id_from_enter_api(self):
+        """
+        通过 enter 接口解析真实 room_id（无需登录 Cookie）。
+        :return: room_id 字符串，失败返回 None
+        """
+        data = self._fetch_room_info_from_enter_api()
+        if not data:
+            return None
+        room_id = data.get('enter_room_id')
+        if not room_id:
+            room_list = data.get('data')
+            if isinstance(room_list, list) and room_list and isinstance(room_list[0], dict):
+                room_id = room_list[0].get('id_str')
+        return str(room_id) if room_id else None
+
     @property
     def room_id(self):
         """
         根据直播间的地址获取到真正的直播间roomId，有时会有错误，可以重试请求解决
+        优先通过 enter 接口解析（无需登录 Cookie）；机房 IP 直连 HTML 页面常被弹验证码，
+        故仅在 enter 接口失败时回退到 HTML 提取。
         :return:room_id
         """
         if self.__room_id:
             return self.__room_id
+        # 优先走 enter 接口：无需 Cookie，且不触发 HTML 页面的验证码风控
+        room_id = self._get_room_id_from_enter_api()
+        if room_id:
+            self.__room_id = room_id
+            _cache_put_room_id(self.live_id, room_id)
+            return self.__room_id
+        # 回退：从 HTML 页面提取（住宅 IP 等无风控场景）
         url = self.live_url + self.live_id
         headers = self._headers_with_cookie({
             "ttwid": self.ttwid,
@@ -300,19 +598,16 @@ class DouyinLiveWebFetcher:
         except Exception as err:
             self.log.error(f"Request the live room url error: {err}")
             self.status_error_message = self._request_failure_message(err)
-            # 设置缓存为 None，避免重复请求
-            self.__room_id = None
             return None
         else:
             match = re.search(r'roomId\\":\\"(\d+)\\"', response.text)
             if match is None or len(match.groups()) < 1:
                 self.log.warning("No match found for roomId, 直播间可能已结束")
-                # 设置缓存为 None，避免重复请求
                 self.status_error_message = "无法获取直播间信息，等待重试..."
-                self.__room_id = None
                 return None
 
             self.__room_id = match.group(1)
+            _cache_put_room_id(self.live_id, self.__room_id)
 
             return self.__room_id
 
@@ -326,7 +621,8 @@ class DouyinLiveWebFetcher:
         if self._cached_anchor_name or self._cached_anchor_id:
             return {
                 'anchor_name': self._cached_anchor_name,
-                'anchor_id': self._cached_anchor_id
+                'anchor_id': self._cached_anchor_id,
+                'avatar_url': getattr(self, '_cached_avatar_url', None)
             }
 
         # 先尝试获取 room_id
@@ -334,54 +630,31 @@ class DouyinLiveWebFetcher:
             self.log.warning("无法获取 room_id，使用备用方法获取主播信息")
             return self._get_anchor_info_from_html()
 
-        try:
-            msToken = generateMsToken()
-            nonce = self.get_ac_nonce()
-            signature = self.get_ac_signature(nonce)
-            url = ('https://live.douyin.com/webcast/room/web/enter/?aid=6383'
-                   '&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=page_refresh'
-                   '&cookie_enabled=true&screen_width=5120&screen_height=1440&browser_language=zh-CN&browser_platform=Win32'
-                   '&browser_name=Edge&browser_version=140.0.0.0'
-                   f'&web_rid={self.live_id}'
-                   f'&room_id_str={self.room_id}'
-                   '&enter_source=&is_need_double_stream=false&insert_task_id=&live_reason=&msToken=' + msToken)
-            query = parse_url(url).query
-            params = {i[0]: i[1] for i in [j.split('=') for j in query.split('&')]}
-            a_bogus = self.get_a_bogus(params)
-            url += f"&a_bogus={a_bogus}"
-            headers = self._headers_with_cookie({
-                'ttwid': self.ttwid,
-                '__ac_nonce': nonce,
-                '__ac_signature': signature,
-            })
-            headers.update({
-                'Referer': f'https://live.douyin.com/{self.live_id}',
-            })
-            resp = self.session.get(url, headers=headers, timeout=self.request_timeout)
+        data = self._fetch_room_info_from_enter_api()
+        if data and data.get('user'):
+            user = data.get('user')
+            anchor_name = user.get('nickname')
+            anchor_id = user.get('id_str')
+            avatar_url = None
+            try:
+                thumb = user.get('avatar_thumb') or {}
+                urls = thumb.get('url_list') or []
+                if urls:
+                    avatar_url = urls[0]
+            except Exception:
+                avatar_url = None
+            # 缓存主播信息
+            if not self._cached_anchor_name:
+                self._cached_anchor_name = anchor_name
+            if not self._cached_anchor_id:
+                self._cached_anchor_id = anchor_id
+            if avatar_url:
+                self._cached_avatar_url = avatar_url
+            self.log.info(f"从 API 获取主播信息: 【{anchor_name}】[{anchor_id}]")
+            return {'anchor_name': anchor_name, 'anchor_id': anchor_id, 'avatar_url': avatar_url}
 
-            if not resp.text or len(resp.text) == 0:
-                self.log.warning("API 返回空响应，使用备用方法获取主播信息")
-                return self._get_anchor_info_from_html()
-
-            data = resp.json().get('data')
-            if data and data.get('user'):
-                user = data.get('user')
-                anchor_name = user.get('nickname')
-                anchor_id = user.get('id_str')
-                # 缓存主播信息
-                if not self._cached_anchor_name:
-                    self._cached_anchor_name = anchor_name
-                if not self._cached_anchor_id:
-                    self._cached_anchor_id = anchor_id
-                self.log.info(f"从 API 获取主播信息: 【{anchor_name}】[{anchor_id}]")
-                return {'anchor_name': anchor_name, 'anchor_id': anchor_id}
-            else:
-                self.log.warning("API 未返回用户信息，使用备用方法获取主播信息")
-                return self._get_anchor_info_from_html()
-
-        except Exception as e:
-            self.log.warning(f"从 API 获取主播信息失败: {e}，使用备用方法")
-            return self._get_anchor_info_from_html()
+        self.log.warning("API 未返回用户信息，使用备用方法获取主播信息")
+        return self._get_anchor_info_from_html()
 
     def _get_anchor_info_from_html(self):
         """
@@ -425,6 +698,19 @@ class DouyinLiveWebFetcher:
             if anchor_match:
                 anchor_id = anchor_match.group(1)
 
+            # 解析主播头像（owner.avatar_thumb.url_list[0]）
+            avatar_url = None
+            try:
+                avatar_match = re.search(r'avatar_thumb\":{\"url_list\":[\"([^\"]+)\"', response.text)
+                if not avatar_match:
+                    avatar_match = re.search(r'avatar_thumb":{"url_list":["([^"]+)"', response.text)
+                if not avatar_match:
+                    avatar_match = re.search(r'avatar_thumb.*?url_list.*?"(https?://[^"]+)"', response.text)
+                if avatar_match:
+                    avatar_url = avatar_match.group(1)
+            except Exception:
+                avatar_url = None
+
             if anchor_name:
                 # 缓存主播信息
                 if not self._cached_anchor_name:
@@ -432,7 +718,9 @@ class DouyinLiveWebFetcher:
                 if not self._cached_anchor_id:
                     self._cached_anchor_id = anchor_id
                 self.log.info(f"从 HTML 获取主播信息: 【{anchor_name}】[{anchor_id}]")
-            return {'anchor_name': anchor_name, 'anchor_id': anchor_id}
+            if avatar_url:
+                self._cached_avatar_url = avatar_url
+            return {'anchor_name': anchor_name, 'anchor_id': anchor_id, 'avatar_url': avatar_url}
 
     def get_ac_nonce(self):
         """
@@ -451,12 +739,226 @@ class DouyinLiveWebFetcher:
 
     def get_a_bogus(self, url_params: dict):
         """
-        获取 a_bogus
+        获取 a_bogus（进程级缓存 V8 上下文，不再每次 fork node 子进程）
         """
         url = urllib.parse.urlencode(url_params)
-        ctx = execute_js(self.abogus_file)
-        _a_bogus = ctx.call("get_ab", url, self.user_agent)
-        return _a_bogus
+        return call_mini_fn(self.abogus_file, "get_ab", url, self.user_agent)
+
+    def check_live_page(self):
+        """直播间页面权威检测（live.douyin.com/{web_rid}，2026-09-05 新增）。
+
+        背景：www.douyin.com 资料接口按账号/Cookie 维度风控（bdturing 滑块），
+        无 Cookie 也拿不到数据；enter 接口在机房 IP 上从未成功过。而直播间
+        页面（就是人脸监控抓流用的那个页面）经验证同时给出：
+        - status_str: 2=直播中（跨场次权威，页面随新场次自动更新）
+        - roomId: 当前场次真实场次号（未播时是上一场的，开播即换成新号）
+        - sec_uid / 主播昵称
+        完全免 Cookie、免 a_bogus 签名、免 msToken，机房 IP 直连 ~800ms，
+        与 www.douyin.com 是不同风控域。web_rid（房间号）永不轮换，天然
+        解决「每场换场次号」的跨场次检测问题。
+
+        返回：直播中返回新场次 room_id（并写入缓存），未开播返回 False，
+        请求失败返回 None（调用方走 reflow 兜底）。
+        """
+        try:
+            rid = str(self.live_id)
+            if not rid:
+                return None
+            req = requests.Request(
+                'GET', f'https://live.douyin.com/{rid}',
+                headers={'User-Agent': self.user_agent,
+                         'Accept-Language': 'zh-CN,zh;q=0.8'})
+            # 裸请求：不能带 Web Cookie（带 Cookie 反而触发登录态风控）
+            s = requests.Session()
+            resp = s.get(f'https://live.douyin.com/{rid}',
+                         headers={'User-Agent': self.user_agent,
+                                  'Accept-Language': 'zh-CN,zh;q=0.8'},
+                         timeout=(3, 10))
+            if resp.status_code != 200 or len(resp.text) < 50000:
+                return None
+            html = resp.text
+            m_stat = re.search(r'status_str[\\":]+(\d)', html)
+            if not m_stat:
+                return None
+            is_live = m_stat.group(1) == '2'
+            if not is_live:
+                return False
+            # 直播中：解析当前场次号并刷新缓存（reflow 快检钉上这个新号，
+            # 同场次的秒级快检立即生效）
+            m_rid = re.search(r'roomId[\\":]+(\d{15,25})', html)
+            fresh_rid = m_rid.group(1) if m_rid else ''
+            if fresh_rid and fresh_rid != self.__room_id:
+                self.__room_id = fresh_rid
+                _cache_put_room_id(self.live_id, fresh_rid)
+            # 顺带收割 sec_uid（免 enter 的解析通道）
+            m_sec = re.search(r'sec_uid[\\":]+([A-Za-z0-9_-]{30,80})', html)
+            if m_sec:
+                try:
+                    from api.dynamics import _load_cache, _save_cache
+                    c = _load_cache()
+                    key = 'secuid:' + str(self.live_id)
+                    if not (c.get(key) or {}).get('sec_uid'):
+                        c[key] = {'sec_uid': m_sec.group(1), 'ts': int(time.time())}
+                        _save_cache(c)
+                except Exception:
+                    pass
+            return fresh_rid or True
+        except Exception:
+            return None
+
+    def _reflow_is_live(self):
+        """移动端 reflow 接口判定开播（免 a_bogus 签名、响应快、无 web 端缓存滞后）。
+
+        必须用免 Cookie 的裸请求：带 Web Cookie 的会话调该移动端接口会得到
+        降级响应（room.status/title 均为空），快检将永远失效，开播检测只能
+        等被限流的 enter 接口（实测延迟可达 1 分钟以上）。
+        room.status: 2=直播中, 4=已结束/未开播。失败返回 None。"""
+        try:
+            rid = self.room_id
+            if not rid:
+                return None
+            # webcast.douyin.com 在该机房网络无法解析，amemv 老域名同样可用
+            url = ('https://webcast.amemv.com/webcast/room/reflow/info/'
+                   f'?type_id=0&live_id=1&version_code=99.9.9&app_id=1128&room_id_str={rid}&room_id={rid}')
+            resp = requests.get(url, timeout=(3, 4),
+                                headers={'User-Agent': 'com.ss.android.ugc.aweme/110801'})
+            if not resp.text:
+                return None
+            room = (resp.json().get('data') or {}).get('room') or {}
+            # 顺带缓存真实直播主题（供开播通知 thing5 使用）
+            _t = str(room.get('title') or '').strip()
+            if _t:
+                self.last_room_title = _t
+            status = room.get('status')
+            return status == 2
+        except Exception:
+            return None
+
+    def check_profile_live(self):
+        """用用户资料接口做开播权威检测（跨场次可靠，不受房间号轮换影响）。
+
+        背景：抖音每场直播都会更换数字 room_id，reflow 快检钉在旧房间号上
+        会永远返回"已结束"——这正是 2026-09-02 21:00 陈泽-开播晚检测 4.5 分钟
+        的事故根因。资料接口 live_status/room_id 始终是主播当前状态：
+        - live_status==1：正在直播，返回当前场次的 room_id（真实新号）
+        - live_status!=1：未开播，返回 False
+        - 请求失败/限流：返回 None（调用方继续走原有 reflow/enter 通道）
+
+        该接口与 webcast enter 不同限流桶（aweme 域，全天实测稳定）。
+        顺带刷新 room_id 文件缓存，WS 连接直接用新号。
+        """
+        try:
+            from api.dynamics import _get_douyin_fetcher, _douyin_ms_token, _load_cache, _save_cache
+            import urllib.parse as _up
+
+            fetcher = _get_douyin_fetcher(self.live_id)
+            rec = _load_cache().get('secuid:' + str(self.live_id)) or {}
+            sec_uid = rec.get('sec_uid') or ''
+            if not sec_uid:
+                # 无缓存：低频兜底解析（最多 5 分钟试一次，单次 enter 快速失败）。
+                # 绝不允许每轮内联走 enter——限流期单次阻塞 15-25s，会把整个
+                # 轮询节奏拖垮（荣一鸣 23:12 晚检测 2 分半的放大器）；
+                # 正常情况下 sec_uid 由 enter 成功时顺带收割写入缓存
+                now = time.time()
+                if now - getattr(self, '_secuid_attempt_ts', 0) > 300:
+                    self._secuid_attempt_ts = now
+                    data = self._fetch_room_info_from_enter_api()
+                    sec_uid = str(((data or {}).get('user') or {}).get('sec_uid') or '')
+                    if sec_uid:
+                        try:
+                            c = _load_cache()
+                            c['secuid:' + str(self.live_id)] = {'sec_uid': sec_uid, 'ts': int(now)}
+                            _save_cache(c)
+                        except Exception:
+                            pass
+                if not sec_uid:
+                    return None
+            params = {
+                'device_platform': 'webapp', 'aid': '6383', 'channel': 'channel_pc_web',
+                'sec_user_id': sec_uid, 'max_screen_width': '1920',
+                'uuid': '6898563592346664002', 'version_code': '170400',
+                'version_name': '17.4.0', 'cookie_enabled': 'true', 'platform': 'PC',
+                'downlink': '10', 'effective_type': '4g', 'round_trip_time': '50',
+            }
+            a_bogus = fetcher.get_a_bogus(params)
+            url = ('https://www.douyin.com/aweme/v1/web/user/profile/other/?'
+                   + _up.urlencode(params) + '&a_bogus=' + str(a_bogus))
+            headers = fetcher._headers_with_cookie({'msToken': _douyin_ms_token()})
+            headers['Referer'] = f'https://www.douyin.com/user/{sec_uid}'
+            # 出口选择：代理池可用时每个请求换一个住宅 IP（抖音按 IP 计的
+            # 限流桶对每个出口都是全新的），此时令牌桶不适用（桶是给机房
+            # 直连单出口用的）；池空/停用回退直连 + 原令牌桶保护
+            proxy_url = None
+            try:
+                from services.proxy_pool import acquire as _pp_acquire, report as _pp_report
+                proxy_url = _pp_acquire()
+            except Exception:
+                proxy_url = None
+            if proxy_url is None and not _profile_api_acquire():
+                return None
+            # 短超时：该接口正常亚秒级返回，慢响应直接放弃交给下一轮，
+            # 避免拖慢轮询节奏（开播检测延迟的放大器）
+            if proxy_url:
+                # 独立 session 挂代理（不污染 fetcher 主 session 的 WS/enter 直连），
+                # Cookie 全量复制——a_bogus 签名与登录态是请求合法性的必要部分
+                s = requests.Session()
+                s.proxies.update({'http': proxy_url, 'https': proxy_url})
+                s.cookies.update(fetcher.session.cookies.get_dict())
+                try:
+                    resp = s.get(url, headers=headers, timeout=(2, 6))
+                except Exception:
+                    _pp_report(proxy_url, False)
+                    return None
+                _pp_report(proxy_url, resp.status_code == 200 and bool(resp.text))
+            else:
+                resp = fetcher.session.get(url, headers=headers, timeout=(2, 3))
+            if resp.status_code != 200 or not resp.text:
+                if proxy_url is None:
+                    _profile_api_report(ok=False)
+                return None
+            if proxy_url is None:
+                _profile_api_report(ok=True)
+            user = (resp.json() or {}).get('user') or {}
+            live_status = int(user.get('live_status') or 0)
+            fresh_rid = str(user.get('room_id') or user.get('room_id_str') or '')
+            if live_status == 1:
+                if fresh_rid and fresh_rid != self.__room_id:
+                    self.__room_id = fresh_rid
+                    _cache_put_room_id(self.live_id, fresh_rid)
+                return fresh_rid or True
+            if live_status in (0, 2, 4):
+                return False
+            return None
+        except Exception:
+            return None
+
+    def get_room_title(self):
+        """获取真实直播主题（reflow 接口 room.title，移动端 UA 免签名）。
+
+        优先用状态轮询缓存的标题；未开播、接口限流或标题为空时返回 None，
+        调用方应回退到默认文案。
+        """
+        if getattr(self, 'last_room_title', None):
+            return self.last_room_title
+        try:
+            rid = self.room_id
+            if not rid:
+                return None
+            url = ('https://webcast.amemv.com/webcast/room/reflow/info/'
+                   f'?type_id=0&live_id=1&version_code=99.9.9&app_id=1128&room_id_str={rid}&room_id={rid}')
+            # 注意：必须用免 Cookie 的裸请求——带 Web Cookie 的会话调该移动端接口
+            # 会得到降级响应（room.status/title 均为空）
+            resp = requests.get(url, timeout=(3, 6),
+                                headers={'User-Agent': 'com.ss.android.ugc.aweme/110801'})
+            if not resp.text:
+                return None
+            room = ((resp.json() or {}).get('data') or {}).get('room') or {}
+            title = str(room.get('title') or '').strip()
+            if title:
+                self.last_room_title = title
+            return title or None
+        except Exception:
+            return None
 
     def get_room_status(self):
         """
@@ -478,54 +980,25 @@ class DouyinLiveWebFetcher:
             if config.ANTI_DETECTION_ENABLED and config.ANTI_DETECTION_QUEUE_READ_DELAY > 0:
                 time.sleep(config.ANTI_DETECTION_QUEUE_READ_DELAY)
 
-            msToken = generateMsToken()
-            nonce = self.get_ac_nonce()
-            signature = self.get_ac_signature(nonce)
-            url = ('https://live.douyin.com/webcast/room/web/enter/?aid=6383'
-                   '&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=page_refresh'
-                   '&cookie_enabled=true&screen_width=5120&screen_height=1440&browser_language=zh-CN&browser_platform=Win32'
-                   '&browser_name=Edge&browser_version=140.0.0.0'
-                   f'&web_rid={self.live_id}'
-                   f'&room_id_str={self.room_id}'
-                   '&enter_source=&is_need_double_stream=false&insert_task_id=&live_reason=&msToken=' + msToken)
-            query = parse_url(url).query
-            params = {i[0]: i[1] for i in [j.split('=') for j in query.split('&')]}
-            a_bogus = self.get_a_bogus(params)
-            url += f"&a_bogus={a_bogus}"
-            headers = self._headers_with_cookie({
-                'ttwid': self.ttwid,
-                '__ac_nonce': nonce,
-                '__ac_signature': signature,
-            })
-            headers.update({
-                'Referer': f'https://live.douyin.com/{self.live_id}',
-            })
-            resp = self.session.get(url, headers=headers, timeout=self.request_timeout)
+            data = self._fetch_room_info_from_enter_api()
 
-            # 检查响应内容是否为空
-            if not resp.text or len(resp.text) == 0:
+            # 检查响应数据：空响应视为「查询失败」而非「未开播」，
+            # 避免机房 IP 被限流期间把开播误判成未开播（开播提醒延迟的根因）
+            if not data:
+                # enter 被限流：用移动端 reflow 兜底判定（免签名）
+                reflow = self._reflow_is_live()
+                if reflow is True:
+                    return True
                 self.log.debug("无法获取直播间状态（API返回空响应）")
-                return False
-
-            # 解析 JSON 响应
-            try:
-                json_data = resp.json()
-            except requests.exceptions.JSONDecodeError:
-                self.log.debug("无法解析直播间状态（响应不是有效的JSON）")
-                return False
-
-            # 检查 JSON 数据结构
-            if not json_data or not isinstance(json_data, dict):
-                self.log.debug("直播间状态响应格式异常（空数据或非字典）")
-                return False
-
-            data = json_data.get('data')
-            if not data or not isinstance(data, dict):
-                self.log.debug("直播间状态响应缺少 data 字段")
-                return False
+                return None
 
             room_status = data.get('room_status')
             user = data.get('user')
+            # 捕获主播当前粉丝数（场次起止粉丝差 = 新增粉丝）
+            try:
+                self.last_follower_count = int((user or {}).get('follower_count') or 0) or None
+            except Exception:
+                self.last_follower_count = None
 
             # 检查 room_status
             if room_status is None:
@@ -543,6 +1016,12 @@ class DouyinLiveWebFetcher:
                     self._cached_anchor_id = user_id
 
                 is_live = room_status == 0
+                # enter 判未开播：reflow 复核（web room_status 有约 1-2 分钟缓存滞后）
+                if not is_live:
+                    reflow = self._reflow_is_live()
+                    if reflow is True:
+                        self.log.info("reflow 接口先于 enter 检测到开播")
+                        return True
                 status_text = '正在直播' if is_live else '已结束'
                 self.log.debug(f"【{nickname or '未知主播'}】[{user_id or '未知ID'}]直播间：{status_text}")
                 return is_live

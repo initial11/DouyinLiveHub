@@ -1,0 +1,204 @@
+"""小程序侧存储的 MySQL 适配层（2026-09-11 由 JSON 文件迁移）。
+
+覆盖原 5 个 JSON 存储，接口语义与原实现逐一对应：
+- api/subscriptions.json   -> mp_users 表          users_all / users_save
+- api/feature_flags.json   -> mp_kv 表             flags_all / flags_save
+- data/behavior_watch.json -> mp_kv 表             behavior_config_all / behavior_config_save
+- data/behavior_events.json-> mp_behavior_events 表 behavior_events_all / behavior_events_save
+- data/push_logs.json      -> mp_push_logs 表      push_logs_all / push_logs_save
+
+调用方（api/mini_program.py、services/push_log.py、services/behavior_watch.py）
+只换底层读写；列表/字典语义（环形上限、按 ts 删除、整条重建、字段透传）保持不变。
+原 JSON 文件保留在原地不再读写，作为迁移前备份；表数据随每日 mysqldump 自动备份。
+
+users_save 的整条重建按"已知列 + extra 兜底列"拆分：未知字段自动落 extra 并在
+读取时原样带回，从存储层杜绝"新增字段被整条重建抹掉"一类事故（user_token /
+tool_unlocked 两次事故的根治）。
+"""
+import time
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+import config
+from models.database import Base, MpUser, MpKv, MpBehaviorEvent, MpPushLog
+
+_ENGINE = None
+_TABLES = (MpUser.__table__, MpKv.__table__, MpBehaviorEvent.__table__, MpPushLog.__table__)
+
+# mp_users 已知列 -> 读取缺省值（与原 JSON 时代各调用方 .get() 的隐含默认一致）
+_USER_FIELDS = {
+    'user_token': '',
+    'nickname': '',
+    'types': [],
+    'credit_count': 0,
+    'subscribed_ids': [],
+    'only_home_streamers': False,
+    'dnd_mode': False,
+    'dnd_start': '22:00',
+    'dnd_end': '08:00',
+    'tool_unlocked': False,
+    'updated_at': 0,
+}
+
+
+def _engine():
+    global _ENGINE
+    if _ENGINE is None:
+        _ENGINE = create_engine(config.DATABASE_URL, pool_pre_ping=True, pool_recycle=1800)
+        # 只建本模块的表，不碰监控数据表（create_all 幂等）
+        Base.metadata.create_all(bind=_ENGINE, tables=list(_TABLES))
+    return _ENGINE
+
+
+# ---- 订阅用户（原 subscriptions.json，dict[openid, rec]）----
+
+def users_all():
+    with Session(_engine()) as s:
+        rows = s.query(MpUser).all()
+        out = {}
+        for r in rows:
+            rec = {
+                'user_token': r.user_token or '',
+                'nickname': r.nickname or '',
+                'types': list(r.types or []),
+                'credit_count': int(r.credit_count or 0),
+                'subscribed_ids': list(r.subscribed_ids or []),
+                'only_home_streamers': bool(r.only_home_streamers),
+                'dnd_mode': bool(r.dnd_mode),
+                'dnd_start': r.dnd_start or '22:00',
+                'dnd_end': r.dnd_end or '08:00',
+                'tool_unlocked': bool(r.tool_unlocked),
+                'updated_at': int(r.updated_at or 0),
+            }
+            # extra 兜底：未知字段原样带回（含未来新增字段）
+            for k, v in (r.extra or {}).items():
+                rec[k] = v
+            out[r.openid] = rec
+        return out
+
+
+def users_save(store):
+    """整条重建语义：store 里有的全量落库，库里多出的 openid 删除。"""
+    store = dict(store or {})
+    with Session(_engine()) as s:
+        existing = {r.openid: r for r in s.query(MpUser).all()}
+        for openid, rec in store.items():
+            rec = dict(rec or {})
+            known = {}
+            extra = {}
+            for k, v in rec.items():
+                if k in _USER_FIELDS:
+                    known[k] = v
+                else:
+                    extra[k] = v
+            row = existing.pop(openid, None)
+            if row is None:
+                row = MpUser(openid=str(openid))
+                s.add(row)
+            row.user_token = str(known.get('user_token') or '')
+            row.nickname = str(known.get('nickname') or '')
+            row.types = list(known.get('types') or [])
+            row.credit_count = int(known.get('credit_count') or 0)
+            row.subscribed_ids = list(known.get('subscribed_ids') or [])
+            row.only_home_streamers = bool(known.get('only_home_streamers'))
+            row.dnd_mode = bool(known.get('dnd_mode'))
+            row.dnd_start = str(known.get('dnd_start') or '22:00')
+            row.dnd_end = str(known.get('dnd_end') or '08:00')
+            row.tool_unlocked = bool(known.get('tool_unlocked'))
+            row.updated_at = int(known.get('updated_at') or 0)
+            row.extra = extra
+        for openid in list(existing):
+            s.query(MpUser).filter(MpUser.openid == openid).delete()
+        s.commit()
+
+
+# ---- KV 配置（feature_flags / behavior_watch 配置，整块读写）----
+
+def _kv_get(s, key):
+    row = s.query(MpKv).filter(MpKv.k == key).first()
+    if row is None or not isinstance(row.v, dict):
+        return {}
+    return dict(row.v)
+
+
+def _kv_put(s, key, value):
+    row = s.query(MpKv).filter(MpKv.k == key).first()
+    if row is None:
+        row = MpKv(k=key)
+        s.add(row)
+    row.v = dict(value or {})
+    row.updated_at = int(time.time())
+
+
+def flags_all():
+    with Session(_engine()) as s:
+        return _kv_get(s, 'feature_flags')
+
+
+def flags_save(flags):
+    with Session(_engine()) as s:
+        _kv_put(s, 'feature_flags', flags)
+        s.commit()
+
+
+def behavior_config_all():
+    with Session(_engine()) as s:
+        return _kv_get(s, 'behavior_config')
+
+
+def behavior_config_save(cfg):
+    with Session(_engine()) as s:
+        _kv_put(s, 'behavior_config', cfg)
+        s.commit()
+
+
+# ---- 行为事件（原 behavior_events.json，list[dict]，旧->新）----
+
+def behavior_events_all():
+    with Session(_engine()) as s:
+        rows = (s.query(MpBehaviorEvent)
+                .order_by(MpBehaviorEvent.ts.asc(), MpBehaviorEvent.id.asc())
+                .all())
+        return [dict(r.payload or {}) for r in rows]
+
+
+def behavior_events_save(events):
+    """整表重建语义（与原 JSON 整文件重写一致），由调用方负责环形裁剪。"""
+    with Session(_engine()) as s:
+        s.query(MpBehaviorEvent).delete()
+        for e in list(events or []):
+            e = dict(e or {})
+            s.add(MpBehaviorEvent(
+                ts=int(e.get('ts') or 0),
+                etype=str(e.get('etype') or '')[:20],
+                success=bool(e.get('success')),
+                payload=e,
+            ))
+        s.commit()
+
+
+# ---- 推送日志（原 push_logs.json，list[dict]，旧->新）----
+
+def push_logs_all():
+    with Session(_engine()) as s:
+        rows = (s.query(MpPushLog)
+                .order_by(MpPushLog.ts.asc(), MpPushLog.id.asc())
+                .all())
+        return [dict(r.payload or {}) for r in rows]
+
+
+def push_logs_save(logs):
+    """整表重建语义（与原 JSON 整文件重写一致），由调用方负责环形裁剪。"""
+    with Session(_engine()) as s:
+        s.query(MpPushLog).delete()
+        for x in list(logs or []):
+            x = dict(x or {})
+            s.add(MpPushLog(
+                ts=int(x.get('ts') or 0),
+                etype=str(x.get('etype') or '')[:20],
+                openid=str(x.get('openid') or '')[:64],
+                success=bool(x.get('success')),
+                payload=x,
+            ))
+        s.commit()

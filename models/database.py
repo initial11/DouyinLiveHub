@@ -4,7 +4,7 @@
 """
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import (
-    Column, Integer, String, DateTime, Boolean, Float, Text,
+    Column, Integer, BigInteger, String, DateTime, Boolean, Float, Text,
     ForeignKey, Index, UniqueConstraint, JSON as SQLAlchemyJSON
 )
 from sqlalchemy.ext.declarative import declarative_base
@@ -27,6 +27,8 @@ class LiveRoom(Base):
     live_id = Column(String(50), primary_key=True, comment='直播间ID')
     anchor_name = Column(String(100), nullable=False, comment='主播名称')
     anchor_id = Column(String(50), nullable=True, comment='主播ID')
+    avatar_url = Column(String(500), nullable=True, comment='主播头像URL')
+    hidden = Column(Boolean, nullable=False, default=False, comment='是否隐藏：不在首页/小程序展示，仅管理面板可见')
     status = Column(String(20), nullable=False, default='stopped', comment='监控状态: monitoring/stopped/offline/error/archived')
     monitor_type = Column(String(10), nullable=False, default='manual', comment='监控类型: 24h/manual')
     auto_reconnect = Column(Boolean, nullable=False, default=False, comment='是否自动重连')
@@ -62,6 +64,7 @@ class ChatMessage(Base):
     user_level = Column(Integer, nullable=True, comment='用户等级')
     content = Column(Text, nullable=False, comment='弹幕内容')
     is_gift_user = Column(Boolean, nullable=False, default=False, comment='是否是送礼用户')
+    message_type = Column(String(20), nullable=False, default='chat', comment='消息类型: chat=普通弹幕 screen=飘屏 privilege=特权飘屏')
     fans_club_level = Column(Integer, nullable=True, default=0, comment='粉丝团等级')
     created_at = Column(DateTime, nullable=False, default=get_china_now, index=True, comment='创建时间')
 
@@ -158,6 +161,8 @@ class UserContribution(Base):
     following_count = Column(Integer, nullable=True, comment='关注数')
     age_range = Column(Integer, nullable=True, comment='年龄段')
     fans_club_level = Column(Integer, nullable=True, default=0, comment='粉丝团等级')
+    honor_icon = Column(String(300), nullable=True, comment='官方荣誉等级图标URL(含转生形态)')
+    user_sec_uid = Column(String(100), nullable=True, comment='用户sec_uid')
     created_at = Column(DateTime, nullable=False, default=get_china_now, comment='首次贡献时间')
     updated_at = Column(DateTime, nullable=False, default=get_china_now, onupdate=get_china_now, comment='更新时间')
 
@@ -214,6 +219,8 @@ class LiveSession(Base):
     total_chat_count = Column(Integer, nullable=False, default=0, comment='弹幕总数')
     total_like_count = Column(Integer, nullable=False, default=0, comment='点赞总数')
     peak_viewer_count = Column(Integer, nullable=True, comment='峰值观看人数')
+    follower_count_start = Column(Integer, nullable=True, comment='开播时主播粉丝数')
+    follower_count_end = Column(Integer, nullable=True, comment='下播时主播粉丝数')
     created_at = Column(DateTime, nullable=False, default=get_china_now, comment='创建时间')
     updated_at = Column(DateTime, nullable=False, default=get_china_now, onupdate=get_china_now, comment='更新时间')
 
@@ -229,3 +236,62 @@ class LiveSession(Base):
 
     def __repr__(self):
         return f'<LiveSession(live_id={self.live_id}, status={self.status}, income={self.total_income})>'
+
+
+# ---- 小程序侧存储（2026-09-11 由 JSON 文件迁移，读写见 services/mp_mysql_store.py）----
+# 原文件：api/subscriptions.json / api/feature_flags.json /
+#         data/behavior_watch.json / data/behavior_events.json / data/push_logs.json
+
+class MpUser(Base):
+    """小程序订阅用户（原 api/subscriptions.json）"""
+    __tablename__ = 'mp_users'
+    __table_args__ = {'mysql_charset': 'utf8mb4'}
+
+    openid = Column(String(64), primary_key=True, comment='微信openid')
+    user_token = Column(String(80), default='', comment='身份校验token(ut_前缀)')
+    nickname = Column(String(191), default='', comment='昵称')
+    types = Column(SQLAlchemyJSON, comment='推送提醒类型列表(live/mic/chat/gift/work)')
+    credit_count = Column(Integer, default=0, comment='剩余推送额度')
+    subscribed_ids = Column(SQLAlchemyJSON, comment='订阅的非首页主播live_id列表')
+    only_home_streamers = Column(Boolean, default=False, comment='仅推送陈泽主账号')
+    dnd_mode = Column(Boolean, default=False, comment='免打扰开关')
+    dnd_start = Column(String(8), default='22:00', comment='免打扰开始')
+    dnd_end = Column(String(8), default='08:00', comment='免打扰结束')
+    tool_unlocked = Column(Boolean, default=False, comment='隐藏工具解锁标记')
+    updated_at = Column(Integer, default=0, comment='更新时间(epoch秒)')
+    extra = Column(SQLAlchemyJSON, comment='兜底列：存放未知新增字段，防整条重建抹掉')
+
+
+class MpKv(Base):
+    """小型配置 KV（功能开关/行为监控配置，原 feature_flags.json、behavior_watch.json）"""
+    __tablename__ = 'mp_kv'
+    __table_args__ = {'mysql_charset': 'utf8mb4'}
+
+    k = Column(String(64), primary_key=True)
+    v = Column(SQLAlchemyJSON, comment='配置内容(JSON)')
+    updated_at = Column(Integer, default=0, comment='更新时间(epoch秒)')
+
+
+class MpBehaviorEvent(Base):
+    """行为监控事件（原 data/behavior_events.json，环形200条由调用方裁剪）"""
+    __tablename__ = 'mp_behavior_events'
+    __table_args__ = {'mysql_charset': 'utf8mb4'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    ts = Column(Integer, index=True, comment='事件时间(epoch秒)')
+    etype = Column(String(20), index=True, comment='chat/mic/gift')
+    success = Column(Boolean, default=False, comment='是否已推送微信')
+    payload = Column(SQLAlchemyJSON, comment='原始事件全字段(user/room/content/kind等)')
+
+
+class MpPushLog(Base):
+    """订阅消息推送日志（原 data/push_logs.json，环形2000条由调用方裁剪）"""
+    __tablename__ = 'mp_push_logs'
+    __table_args__ = {'mysql_charset': 'utf8mb4'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    ts = Column(Integer, index=True, comment='推送时间(epoch秒)')
+    etype = Column(String(20), index=True, comment='live/mic/chat/gift/work')
+    openid = Column(String(64), index=True, comment='目标用户')
+    success = Column(Boolean, default=False, comment='发送是否成功')
+    payload = Column(SQLAlchemyJSON, comment='原始日志全字段(template_id/page/streamer/detail/work_*)')

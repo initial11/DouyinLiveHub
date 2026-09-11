@@ -97,6 +97,24 @@ class ChatMessage(betterproto.Message):
 
 
 @dataclass
+class ScreenChatMessage(betterproto.Message):
+    """醒目留言/付费飘屏弹幕（字段布局按 2026-09-11 真实采样 decode_raw 校正：内容在 4 号，3 号是 varint）"""
+    common: "Common" = betterproto.message_field(1)
+    user: "User" = betterproto.message_field(2)
+    field_3: int = betterproto.int64_field(3)
+    content: str = betterproto.string_field(4)
+
+
+@dataclass
+class PrivilegeScreenChatMessage(betterproto.Message):
+    """特权弹幕/会员飘屏（user_info 为 User 子消息编码字节）"""
+    common: "Common" = betterproto.message_field(1)
+    user_info: bytes = betterproto.bytes_field(2)
+    content: str = betterproto.string_field(3)
+    field_5: int = betterproto.int32_field(5)
+
+
+@dataclass
 class LandscapeAreaCommon(betterproto.Message):
     show_head: bool = betterproto.bool_field(1)
     show_nickname: bool = betterproto.bool_field(2)

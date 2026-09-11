@@ -34,7 +34,7 @@
         }
     </style>
 </head>
-<body class="bg-gray-100 text-gray-900">
+<body data-admin-prefix="{{ admin_prefix }}" class="bg-gray-100 text-gray-900">
     <div id="app" v-cloak class="container mx-auto px-4 py-8">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-8">
             <div>
@@ -42,10 +42,10 @@
                 <p class="text-sm text-gray-600 mt-2">已归档直播间的数据仍可查看、统计和恢复。</p>
             </div>
             <div class="flex flex-wrap gap-3">
-                <a href="/" class="px-4 py-2 bg-gray-500 text-white rounded-lg font-medium shadow-sm transition-all duration-200 ease-in-out hover:bg-gray-600 hover:shadow-md hover:-translate-y-0.5 active:scale-95 active:shadow-sm focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2">
+                <a href="{{ admin_prefix }}" class="px-4 py-2 bg-gray-500 text-white rounded-lg font-medium shadow-sm transition-all duration-200 ease-in-out hover:bg-gray-600 hover:shadow-md hover:-translate-y-0.5 active:scale-95 active:shadow-sm focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2">
                     返回主页
                 </a>
-                <a href="/stats" class="px-4 py-2 bg-indigo-500 text-white rounded-lg font-medium shadow-sm transition-all duration-200 ease-in-out hover:bg-indigo-600 hover:shadow-md hover:-translate-y-0.5 active:scale-95 active:shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2">
+                <a href="{{ admin_prefix }}/stats" class="px-4 py-2 bg-indigo-500 text-white rounded-lg font-medium shadow-sm transition-all duration-200 ease-in-out hover:bg-indigo-600 hover:shadow-md hover:-translate-y-0.5 active:scale-95 active:shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2">
                     数据统计
                 </a>
                 <a href="/logout" class="px-4 py-2 bg-gray-500 text-white rounded-lg font-medium shadow-sm transition-all duration-200 ease-in-out hover:bg-gray-600 hover:shadow-md hover:-translate-y-0.5 active:scale-95 active:shadow-sm focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2">

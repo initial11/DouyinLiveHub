@@ -20,6 +20,7 @@ const app = new Vue({
             status: ''
         },
         rooms: [],
+        homeOrder: [],
         stats: {
             total_rooms: 0,
             monitoring_rooms: 0,
@@ -79,13 +80,52 @@ const app = new Vue({
     methods: {
         async loadRooms() {
             try {
+                await this.loadHomeOrder();
                 const response = await fetch('/api/rooms');
                 const data = await response.json();
                 if (data.rooms) {
                     this.rooms = data.rooms;
+                    this.applyRoomOrder();
                 }
             } catch (error) {
                 console.error('加载房间列表失败:', error);
+            }
+        },
+        async loadHomeOrder() {
+            try {
+                const response = await fetch('/api/rooms/home-order');
+                const data = await response.json();
+                this.homeOrder = Array.isArray(data.order) ? data.order : [];
+            } catch (error) {
+                this.homeOrder = [];
+            }
+        },
+        applyRoomOrder() {
+            // 按面板保存的顺序排列；未入排序文件的房间保持在末尾（原有相对顺序）
+            const order = this.homeOrder || [];
+            const idx = (id) => {
+                const i = order.indexOf(String(id));
+                return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+            };
+            this.rooms = [...this.rooms].sort((a, b) => idx(a.live_id) - idx(b.live_id));
+        },
+        async moveRoom(liveId, dir) {
+            const i = this.rooms.findIndex(r => String(r.live_id) === String(liveId));
+            const j = i + dir;
+            if (i < 0 || j < 0 || j >= this.rooms.length) return;
+            const arr = [...this.rooms];
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+            this.rooms = arr;
+            this.homeOrder = arr.map(r => String(r.live_id));
+            try {
+                const response = await fetch('/api/rooms/home-order', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ order: this.homeOrder })
+                });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+            } catch (error) {
+                alert('排序保存失败: ' + error.message);
             }
         },
         async loadStats() {
@@ -344,7 +384,7 @@ const app = new Vue({
             }
         },
         goToRoom(liveId) {
-            window.location.href = `/room/${encodeURIComponent(liveId)}`;
+            const _pfx = document.body.dataset.adminPrefix || ''; window.location.href = `${_pfx}/room/${encodeURIComponent(liveId)}`;
         },
         getStatusClass(status) {
             // 兼容旧版，使用 monitor_status

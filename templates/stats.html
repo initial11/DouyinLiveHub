@@ -270,7 +270,7 @@
         }
     </style>
 </head>
-<body class="bg-gray-100 min-h-screen">
+<body data-admin-prefix="{{ admin_prefix }}" class="bg-gray-100 min-h-screen">
     <div id="app" v-cloak class="page-shell mx-auto px-4 py-6 lg:py-8">
         <!-- 头部 -->
         <div class="topbar flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
@@ -279,7 +279,7 @@
                 <p class="text-sm text-gray-500 mt-1">查看场次表现、互动走势和用户排行</p>
             </div>
             <div class="flex gap-2">
-                <a href="/" class="px-4 py-2 bg-white text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 text-sm">
+                <a href="{{ admin_prefix }}" class="px-4 py-2 bg-white text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 text-sm">
                     返回首页
                 </a>
                 <a href="/logout" class="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 text-sm">

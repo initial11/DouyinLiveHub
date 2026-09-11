@@ -1,0 +1,325 @@
+"""后端管理面板「微信小程序用户管理」接口（/api/mp-admin/*）。
+
+与小程序公开接口不同，这里的路径不在 app.py before_request 的
+`/api/mini-program/` 公开放行前缀内，因此受 Web 登录保护。
+
+数据来源：api/mini_program.py 的订阅存储（subscriptions.json）与
+services/push_log.py 的推送日志（data/push_logs.json）。
+"""
+import time
+
+from flask import Blueprint, request
+from sqlalchemy import func
+
+from api.mini_program import (
+    TEMPLATE_IDS, TYPE_NAMES, MAX_CREDITS,
+    _load_store, _save_store, _STORE_LOCK,
+    send_test_message, get_feature_flags, set_feature_flag, ok, fail,
+)
+from services.push_log import list_push_logs, push_log_stats
+from utils.logger import get_logger
+
+logger = get_logger("api_mp_admin")
+
+
+def init_mp_admin_api(data_service=None):
+    bp = Blueprint('mp_admin', __name__, url_prefix='/api/mp-admin')
+    ds = data_service
+
+    def name_map():
+        """live_id -> anchor_name（用于展示订阅主播名）。"""
+        if ds is None:
+            return {}
+        try:
+            rooms = ds.list_live_rooms(include_archived=True) or []
+            return {r.live_id: (r.anchor_name or r.live_id) for r in rooms}
+        except Exception as e:
+            logger.warning(f"查询房间列表失败: {e}")
+            return {}
+
+    @bp.route('/summary', methods=['GET'])
+    def summary():
+        with _STORE_LOCK:
+            store = _load_store()
+        recs = list(store.values())
+        return ok({
+            'users': len(store),
+            'subscribed': sum(1 for r in recs if r.get('types')),
+            'total_credits': sum(int(r.get('credit_count') or 0) for r in recs),
+            'push': push_log_stats(),
+            'max_credits': MAX_CREDITS,
+            'type_names': TYPE_NAMES,
+        })
+
+    @bp.route('/users', methods=['GET'])
+    def list_users():
+        with _STORE_LOCK:
+            store = _load_store()
+        names = name_map()
+        items = []
+        for openid, rec in store.items():
+            sub_ids = [str(x) for x in (rec.get('subscribed_ids') or [])]
+            items.append({
+                'openid': openid,
+                'nickname': rec.get('nickname') or '',
+                'types': rec.get('types') or [],
+                'subscribed_ids': sub_ids,
+                'subscribed_names': [names.get(i, i) for i in sub_ids],
+                'only_home_streamers': bool(rec.get('only_home_streamers', False)),
+                'dnd_mode': bool(rec.get('dnd_mode')),
+                'dnd_start': rec.get('dnd_start', '22:00'),
+                'dnd_end': rec.get('dnd_end', '08:00'),
+                'credit_count': int(rec.get('credit_count') or 0),
+                'updated_at': int(rec.get('updated_at') or 0),
+            })
+        items.sort(key=lambda x: -x['updated_at'])
+        return ok({'list': items, 'total': len(items), 'streamers': [
+            {'id': k, 'name': v} for k, v in names.items()
+        ]})
+
+    @bp.route('/users', methods=['POST'])
+    def upsert_user():
+        """新增/编辑用户订阅记录。body: openid + 各字段（subscribed_ids 可选，缺省保留原值）。"""
+        body = request.get_json(silent=True) or {}
+        openid = (body.get('openid') or '').strip()
+        if not openid:
+            return fail(1, '缺少 openid')
+        types = [t for t in (body.get('types') or []) if t in TEMPLATE_IDS]
+        try:
+            credit = max(0, min(int(body.get('credit_count') or 0), MAX_CREDITS))
+        except (TypeError, ValueError):
+            return fail(1, 'credit_count 格式错误')
+        subscribed_ids = body.get('subscribed_ids')
+        with _STORE_LOCK:
+            store = _load_store()
+            prev = store.get(openid) or {}
+            ids = [str(x) for x in (prev.get('subscribed_ids') or [])]
+            if subscribed_ids is not None:
+                ids = [str(x).strip() for x in subscribed_ids if str(x).strip()]
+            store[openid] = {
+                'types': sorted(set(types)),
+                'only_home_streamers': bool(body.get('only_home_streamers', False)),
+                'dnd_mode': bool(body.get('dnd_mode', False)),
+                'dnd_start': body.get('dnd_start') or '22:00',
+                'dnd_end': body.get('dnd_end') or '08:00',
+                'subscribed_ids': ids,
+                'credit_count': credit,
+                'user_token': prev.get('user_token') or '',
+                'updated_at': int(time.time()),
+            }
+            _save_store(store)
+        return ok({'saved': True, 'openid': openid})
+
+    @bp.route('/users/<openid>', methods=['DELETE'])
+    def delete_user(openid):
+        with _STORE_LOCK:
+            store = _load_store()
+            if openid not in store:
+                return fail(1, '用户不存在')
+            del store[openid]
+            _save_store(store)
+        return ok({'deleted': True})
+
+    @bp.route('/users/<openid>/test', methods=['POST'])
+    def test_push(openid):
+        with _STORE_LOCK:
+            store = _load_store()
+            exists = openid in store
+        if not exists:
+            return fail(1, '用户不存在')
+        try:
+            sent = send_test_message(openid)
+        except Exception as e:
+            logger.error(f'测试推送失败 openid={openid}: {e}')
+            return fail(1, f'发送异常: {e}')
+        if not sent:
+            return fail(1, '发送失败，详见推送日志（常见原因：用户未授权/额度不足/模板字段不符）')
+        return ok({'sent': True})
+
+    @bp.route('/behavior', methods=['GET'])
+    def get_behavior():
+        from services.behavior_watch import get_config
+        cfg = get_config()
+        names = name_map()
+        rooms = []
+        if ds is not None:
+            try:
+                for r in (ds.list_live_rooms(include_archived=True) or []):
+                    rooms.append({
+                        'id': r.live_id,
+                        'name': r.anchor_name or r.live_id,
+                        'hidden': bool(getattr(r, 'hidden', False)),
+                        'watched': str(r.live_id) in [str(x) for x in cfg['rooms']],
+                    })
+            except Exception as e:
+                logger.warning(f'读取房间列表失败: {e}')
+        return ok({
+            'users': cfg['users'],
+            'rooms': rooms,
+            'events': cfg['events'],
+            'event_names': {'chat': '弹幕', 'mic': '连麦', 'gift': '礼物'},
+        })
+
+    @bp.route('/behavior/events/clear', methods=['POST'])
+    def clear_behavior_events():
+        """清空行为事件记录（可选按类型）。body: {etype?: 'chat'|'gift'|'mic'}"""
+        body = request.get_json(silent=True) or {}
+        etype = (body.get('etype') or '').strip()
+        try:
+            from services.behavior_watch import clear_events
+            removed = clear_events(etype if etype in ('chat', 'gift', 'mic') else None)
+            return ok({'cleared': True, 'removed': removed})
+        except Exception as e:
+            logger.error(f'清除行为事件失败: {e}')
+            return fail(1, str(e))
+
+    @bp.route('/behavior/users', methods=['POST'])
+    def add_behavior_user():
+        body = request.get_json(silent=True) or {}
+        from services.behavior_watch import add_user
+        if add_user(body.get('id'), body.get('name'), body.get('custom_name')):
+            return ok({'added': True})
+        return fail(1, '参数错误或已存在')
+
+    @bp.route('/behavior/users/rename', methods=['POST'])
+    def rename_behavior_user():
+        body = request.get_json(silent=True) or {}
+        uid = (body.get('id') or '').strip()
+        custom_name = str(body.get('custom_name') or '').strip()
+        if not uid:
+            return fail(1, '缺少 id')
+        from services.behavior_watch import rename_user
+        if rename_user(uid, custom_name):
+            return ok({'id': uid, 'custom_name': custom_name})
+        return fail(1, '用户不存在')
+
+    @bp.route('/behavior/users/<uid>', methods=['DELETE'])
+    def remove_behavior_user(uid):
+        from services.behavior_watch import remove_user
+        return ok({'removed': remove_user(uid)})
+
+    @bp.route('/behavior/config', methods=['POST'])
+    def set_behavior_config():
+        body = request.get_json(silent=True) or {}
+        from services.behavior_watch import save_config
+        cfg = save_config(
+            rooms=body.get('rooms'),
+            events=body.get('events'),
+        )
+        return ok({'saved': True, 'rooms': cfg['rooms'], 'events': cfg['events']})
+
+    @bp.route('/rooms/<live_id>/hidden', methods=['POST'])
+    def set_room_hidden(live_id):
+        body = request.get_json(silent=True) or {}
+        if ds is None:
+            return fail(1, '服务不可用')
+        try:
+            ds.update_live_room(live_id, hidden=bool(body.get('hidden')))
+            return ok({'live_id': live_id, 'hidden': bool(body.get('hidden'))})
+        except Exception as e:
+            return fail(1, str(e))
+
+    @bp.route('/behavior/lookup', methods=['GET'])
+    def behavior_lookup():
+        """按昵称/数字ID搜索已采集的弹幕用户，返回真实数字 user_id。
+        （抖音主页的抖音号与消息内的数字 user_id 不同，不能直接填抖音号。）"""
+        kw = (request.args.get('kw') or '').strip()
+        if not kw:
+            return ok({'list': []})
+        try:
+            from models.database import ChatMessage
+            db = ds.get_session()
+            try:
+                q = db.query(
+                    ChatMessage.user_id,
+                    ChatMessage.user_name,
+                    func.count(ChatMessage.id),
+                ).group_by(ChatMessage.user_id, ChatMessage.user_name)
+                if kw.isdigit():
+                    q = q.filter(ChatMessage.user_id == kw)
+                else:
+                    q = q.filter(ChatMessage.user_name.like('%' + kw + '%'))
+                rows = q.order_by(func.count(ChatMessage.id).desc()).limit(20).all()
+            finally:
+                db.close()
+            return ok({'list': [
+                {'id': r[0], 'name': r[1], 'count': int(r[2])} for r in rows
+            ]})
+        except Exception as e:
+            logger.error(f'用户搜索失败: {e}')
+            return fail(1, str(e))
+
+    @bp.route('/flags', methods=['GET'])
+    def get_flags():
+        return ok({'flags': get_feature_flags(), 'type_names': TYPE_NAMES})
+
+    @bp.route('/flags', methods=['POST'])
+    def set_flag():
+        body = request.get_json(silent=True) or {}
+        etype = (body.get('etype') or '').strip()
+        enabled = body.get('enabled')
+        if etype not in TEMPLATE_IDS or not isinstance(enabled, bool):
+            return fail(1, '参数错误')
+        try:
+            set_feature_flag(etype, enabled)
+        except Exception as e:
+            logger.error(f"设置功能开关失败: {e}")
+            return fail(1, str(e))
+        return ok({'etype': etype, 'enabled': enabled, 'flags': get_feature_flags()})
+
+    @bp.route('/push-logs/<int:ts>', methods=['DELETE'])
+    def delete_push_log(ts):
+        """按时间戳删除单条推送日志。"""
+        try:
+            from services.push_log import remove_push_log
+            return ok({'removed': remove_push_log(ts)})
+        except Exception as e:
+            return fail(1, str(e))
+
+    @bp.route('/behavior/events/<int:ts>', methods=['DELETE'])
+    def delete_behavior_event(ts):
+        """按时间戳删除单条行为事件。"""
+        try:
+            from services.behavior_watch import remove_event
+            return ok({'removed': remove_event(ts)})
+        except Exception as e:
+            return fail(1, str(e))
+
+    @bp.route('/behavior/events', methods=['GET'])
+    def list_behavior_events():
+        etype = (request.args.get('etype') or '').strip()
+        limit = request.args.get('limit', 100)
+        try:
+            from services.behavior_watch import list_events
+            return ok({'list': list_events(etype if etype in ('chat','gift','mic') else None, limit), 'total': 0})
+        except Exception as e:
+            return fail(1, str(e))
+
+    @bp.route('/push-logs/clear', methods=['POST'])
+    def clear_push_logs():
+        """清空推送日志（可选按类型）。body: {etype?: 'live'|'chat'|'gift'|...}"""
+        body = request.get_json(silent=True) or {}
+        etype = (body.get('etype') or '').strip()
+        from api.mini_program import TEMPLATE_IDS
+        try:
+            from services.push_log import clear_push_logs as _clear
+            removed = _clear(etype if etype in TEMPLATE_IDS else None)
+            return ok({'cleared': True, 'removed': removed})
+        except Exception as e:
+            logger.error(f'清除推送日志失败: {e}')
+            return fail(1, str(e))
+
+    @bp.route('/push-logs', methods=['GET'])
+    def push_logs():
+        limit = request.args.get('limit', 100)
+        openid = (request.args.get('openid') or '').strip() or None
+        etype = (request.args.get('etype') or '').strip() or None
+        success = request.args.get('success')
+        success = None if success in (None, '', 'all') else success == '1'
+        try:
+            logs = list_push_logs(limit=limit, openid=openid, etype=etype, success=success)
+        except (TypeError, ValueError):
+            return fail(1, 'limit 格式错误')
+        return ok({'list': logs, 'total': len(logs)})
+
+    return bp

@@ -101,3 +101,15 @@ dmypy.json
 
 # Git attributes export-ignore
 EXPORT_IGNORE_DATA = true
+
+# —— Gitee 入库排除（2026-09-12）：运行时数据含 Cookie/用户数据，绝不入库 ——
+data/*.json
+data/douyin_cookie.txt
+api/subscriptions.json
+api/feature_flags.json
+.zcode_backup_*
+.bak_*/
+app.py.bak.*
+
+# WS 采样二进制（调试用，体积大）
+data/linkmic_samples/

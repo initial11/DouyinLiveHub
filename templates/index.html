@@ -802,7 +802,7 @@
         }
     </style>
 </head>
-<body>
+<body data-admin-prefix="{{ admin_prefix }}">
     <div id="app" v-cloak class="app-shell">
         <!-- Cookie 失活提醒横幅 -->
         <div v-if="cookieHealth.status === 'dead'" v-cloak
@@ -844,11 +844,14 @@
                     class="ui-btn ui-btn-amber">
                     Cookie设置
                 </button>
-                <a href="/stats" class="ui-btn ui-btn-blue">
+                <a href="{{ admin_prefix }}/stats" class="ui-btn ui-btn-blue">
                     数据统计
                 </a>
-                <a href="/history" class="ui-btn ui-btn-blue">
+                <a href="{{ admin_prefix }}/history" class="ui-btn ui-btn-blue">
                     归档管理
+                </a>
+                <a href="{{ admin_prefix }}/mp-users" class="ui-btn ui-btn-teal">
+                    小程序用户
                 </a>
                 <a href="/logout" class="ui-btn ui-btn-slate">
                     退出登录
@@ -943,6 +946,16 @@
                             <td>
                                 <div class="row-actions">
                                     <button
+                                        @click="moveRoom(room.live_id, -1)"
+                                        class="link-action">
+                                        上移
+                                    </button>
+                                    <button
+                                        @click="moveRoom(room.live_id, 1)"
+                                        class="link-action">
+                                        下移
+                                    </button>
+                                    <button
                                         @click="goToRoom(room.live_id)"
                                         class="link-action">
                                         查看
@@ -992,6 +1005,16 @@
                         <span class="status-note-text" v-text="getRoomStatusNote(room)"></span>
                     </div>
                     <div class="mobile-actions">
+                        <button
+                            @click="moveRoom(room.live_id, -1)"
+                            class="mobile-action">
+                            上移
+                        </button>
+                        <button
+                            @click="moveRoom(room.live_id, 1)"
+                            class="mobile-action">
+                            下移
+                        </button>
                         <button
                             @click="goToRoom(room.live_id)"
                             class="mobile-action is-primary">

@@ -91,7 +91,7 @@ LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO')
 LOG_FORMAT = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 LOG_FILE = str(BASE_DIR / 'logs' / 'app.log')
 LOG_ROTATION = os.getenv('LOG_ROTATION', '10 MB')
-LOG_RETENTION = os.getenv('LOG_RETENTION', '14 days')
+LOG_RETENTION = os.getenv('LOG_RETENTION', '30 days')
 LOG_COMPRESSION = os.getenv('LOG_COMPRESSION', 'zip')
 ERROR_LOG_ROTATION = os.getenv('ERROR_LOG_ROTATION', '5 MB')
 STATUS_DISPLAY_ENABLED = _get_bool_env('STATUS_DISPLAY_ENABLED', not _is_running_in_docker())
@@ -114,6 +114,17 @@ WS_LIVE_URL = "https://live.douyin.com/"
 # 抖音登录 Cookie
 # 2026-05 起，游客身份可能收不到礼物推送；如需礼物消息，请配置已登录 live.douyin.com 后取得的完整 Cookie。
 DOUYIN_COOKIE = os.getenv('DOUYIN_COOKIE', '').strip()
+
+# Cookie 落盘兜底：docker restart 不会重读 .env（环境变量在容器创建时固化），
+# 管理面板在线更新的 Cookie 会额外写入 data/douyin_cookie.txt，启动时以文件为准，
+# 避免重启后 Cookie 丢失。文件不存在时退回环境变量。
+_DOUYIN_COOKIE_FILE = BASE_DIR / 'data' / 'douyin_cookie.txt'
+try:
+    if _DOUYIN_COOKIE_FILE.exists():
+        _file_cookie = _DOUYIN_COOKIE_FILE.read_text(encoding='utf-8').strip()
+        DOUYIN_COOKIE = _file_cookie
+except Exception:
+    pass
 
 # 确保必要的目录存在
 os.makedirs(BASE_DIR / 'data', exist_ok=True)

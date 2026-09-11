@@ -506,6 +506,24 @@ class DataService:
         finally:
             session.close()
 
+    def get_latest_stats_between(self, live_id: str, start_at, end_at=None) -> Optional[RoomStats]:
+        """获取指定时间窗内（某场次生命周期内）的最新统计快照。
+
+        room_stats 表无 session_id 列，用 stats_at 时间窗归属到场次：
+        start_at/end_at 传 live_sessions 的 start_time/end_time（进行中场次 end 传 None）。
+        """
+        session = self.get_session()
+        try:
+            q = session.query(RoomStats).filter(
+                RoomStats.live_id == live_id,
+                RoomStats.stats_at >= start_at,
+            )
+            if end_at is not None:
+                q = q.filter(RoomStats.stats_at <= end_at)
+            return q.order_by(RoomStats.stats_at.desc()).first()
+        finally:
+            session.close()
+
     def get_room_stats_history(self, live_id: str, hours: int = 24) -> List[RoomStats]:
         """获取统计历史"""
         session = self.get_session()
@@ -529,7 +547,9 @@ class DataService:
                                  gender: int = None, follower_count: int = None,
                                  following_count: int = None, age_range: int = None,
                                  fans_club_level: int = None,
-                                 user_level: int = None) -> UserContribution:
+                                 user_level: int = None,
+                                 honor_icon: str = None,
+                                 user_sec_uid: str = None) -> UserContribution:
         """更新用户贡献"""
         session = self.get_session()
         try:
@@ -563,6 +583,10 @@ class DataService:
                     contribution.fans_club_level = fans_club_level
                 if user_level is not None and user_level > 0:
                     contribution.user_level = user_level
+                if honor_icon:
+                    contribution.honor_icon = honor_icon
+                if user_sec_uid:
+                    contribution.user_sec_uid = user_sec_uid
                 contribution.updated_at = get_china_now()
             else:
                 contribution = UserContribution(
@@ -580,7 +604,9 @@ class DataService:
                     following_count=following_count if following_count and following_count > 0 else None,
                     age_range=age_range if age_range and age_range > 0 else None,
                     fans_club_level=fans_club_level if fans_club_level and fans_club_level > 0 else 0,
-                    user_level=user_level if user_level and user_level > 0 else 0
+                    user_level=user_level if user_level and user_level > 0 else 0,
+                    honor_icon=honor_icon or None,
+                    user_sec_uid=user_sec_uid or None
                 )
                 session.add(contribution)
 
@@ -1015,7 +1041,9 @@ class DataService:
                     UserContribution.user_avatar,
                     UserContribution.user_level,
                     UserContribution.fans_club_level,
-                    UserContribution.like_count
+                    UserContribution.like_count,
+                    UserContribution.honor_icon,
+                    UserContribution.user_sec_uid
                 ).filter(
                     and_(
                         UserContribution.live_id == live_id,
@@ -1028,7 +1056,9 @@ class DataService:
                         'avatar': r.user_avatar,
                         'user_level': r.user_level or 0,
                         'fans_club_level': r.fans_club_level or 0,
-                        'like_count': r.like_count or 0
+                        'like_count': r.like_count or 0,
+                        'honor_icon': r.honor_icon,
+                        'user_sec_uid': r.user_sec_uid
                     }
                     for r in user_rows
                 }
@@ -1045,7 +1075,9 @@ class DataService:
                     'like_count': int(extra.get('like_count') or 0),
                     'user_level': extra.get('user_level') or row.user_level or 0,
                     'user_avatar': extra.get('avatar'),
-                    'fans_club_level': extra.get('fans_club_level', 0)
+                    'fans_club_level': extra.get('fans_club_level', 0),
+                    'honor_icon': extra.get('honor_icon'),
+                    'user_sec_uid': extra.get('user_sec_uid')
                 })
             return contributors
         finally:
@@ -1230,6 +1262,23 @@ class DataService:
         finally:
             session.close()
 
+    def update_session_follower_end(self, session_id: int, follower_count: int) -> bool:
+        """记录下播时主播粉丝数。"""
+        session = self.get_session()
+        try:
+            session_obj = session.query(LiveSession).filter(LiveSession.id == session_id).first()
+            if session_obj:
+                session_obj.follower_count_end = int(follower_count)
+                session.commit()
+                return True
+            return False
+        except Exception as e:
+            session.rollback()
+            logger.error(f"更新下播粉丝数失败: {e}")
+            return False
+        finally:
+            session.close()
+
     def end_live_session(self, session_id: int, peak_viewer_count: int = None) -> bool:
         """结束直播场次"""
         session = self.get_session()
@@ -1315,6 +1364,30 @@ class DataService:
         except Exception as e:
             session.rollback()
             logger.error(f"增量更新直播场次统计失败: {e}")
+            return False
+        finally:
+            session.close()
+
+    def set_session_like_total(self, session_id: int, like_total: int) -> bool:
+        """用平台 WS 上报的点赞总数直接覆盖场次点赞数（直播间显示的真实总数）。
+
+        仅在新值更大时写入：点赞总数是单调递增的累计值，防止乱序消息回退。
+        """
+        if not like_total or int(like_total) <= 0:
+            return False
+        session = self.get_session()
+        try:
+            session_obj = session.query(LiveSession).filter(LiveSession.id == session_id).first()
+            if session_obj:
+                if int(like_total) > int(session_obj.total_like_count or 0):
+                    session_obj.total_like_count = int(like_total)
+                    session_obj.updated_at = get_china_now()
+                    session.commit()
+                return True
+            return False
+        except Exception as e:
+            session.rollback()
+            logger.error(f"覆盖场次点赞总数失败: {e}")
             return False
         finally:
             session.close()

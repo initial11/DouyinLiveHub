@@ -1,12 +1,41 @@
 """
 房间管理API路由
 """
+import json
+import os
+import time
+
 from flask import Blueprint, request, jsonify
 
 from services.data_service import DataService
 from utils.logger import get_logger
 
 logger = get_logger("api_rooms")
+
+# 首页主播展示排序（后台面板配置，小程序端只读）
+_HOME_ORDER_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'home_order.json'
+)
+
+
+def _load_home_order():
+    """读取面板配置的首页主播顺序，异常返回空列表（用默认顺序）。"""
+    try:
+        with open(_HOME_ORDER_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data.get('order'), list):
+            return [str(x).strip() for x in data['order'] if str(x).strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _save_home_order(order):
+    os.makedirs(os.path.dirname(_HOME_ORDER_PATH), exist_ok=True)
+    tmp = _HOME_ORDER_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'order': list(order), 'updated_at': int(time.time())}, f, ensure_ascii=False)
+    os.replace(tmp, _HOME_ORDER_PATH)
 
 
 def init_rooms_api(data_service: DataService, room_manager, socketio):
@@ -70,7 +99,28 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'rooms': result})
         except Exception as e:
             logger.error(f"获取房间列表失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
+
+    @rooms_bp.route('/home-order', methods=['GET'])
+    def get_home_order():
+        """获取首页主播展示顺序（面板用）。"""
+        return jsonify({'order': _load_home_order()})
+
+    @rooms_bp.route('/home-order', methods=['POST'])
+    def save_home_order():
+        """保存首页主播展示顺序（面板用，body: {order: [live_id, ...]}）。"""
+        try:
+            data = request.get_json(silent=True) or {}
+            order = data.get('order')
+            if not isinstance(order, list):
+                return jsonify({'error': '参数错误'}), 400
+            order = [str(x).strip() for x in order if str(x).strip()][:50]
+            _save_home_order(order)
+            logger.info(f"首页主播排序已更新: {order}")
+            return jsonify({'order': order})
+        except Exception as e:
+            logger.error(f"保存首页排序失败: {e}")
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('', methods=['POST'])
     def add_room():
@@ -101,6 +151,20 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             if result_live_id is None:
                 return jsonify({'error': '该直播间已在监控中'}), 400
 
+            # 立即启动监控（后台线程）：不等调度器 30s 周期捡起，
+            # 添加已开播的房间可即刻检测开播并连接
+            import threading
+
+            def _start_new_room(rid):
+                try:
+                    room_manager.start_room(rid)
+                    logger.info(f"新房间已立即启动监控: {rid}")
+                except Exception as e:
+                    logger.warning(f"新房间立即启动失败(将由调度器重试): {rid} {e}")
+
+            threading.Thread(target=_start_new_room, args=(result_live_id,),
+                             daemon=True, name=f'start-room-{result_live_id}').start()
+
             room = data_service.get_live_room(result_live_id)
 
             return jsonify({
@@ -115,7 +179,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"添加房间失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/archived', methods=['GET'])
     def list_archived_rooms():
@@ -125,7 +189,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'rooms': rooms})
         except Exception as e:
             logger.error(f"获取历史房间失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>', methods=['GET'])
     def get_room(live_id):
@@ -165,7 +229,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取房间详情失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/start', methods=['POST'])
     def start_room(live_id):
@@ -191,7 +255,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                 return jsonify({'error': '启动监控失败'}), 500
         except Exception as e:
             logger.error(f"启动房间监控失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/stop', methods=['POST'])
     def stop_room(live_id):
@@ -203,7 +267,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                 return jsonify({'error': '房间不存在或未在监控中'}), 404
         except Exception as e:
             logger.error(f"停止房间监控失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>', methods=['DELETE'])
     def delete_room(live_id):
@@ -220,7 +284,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                 return jsonify({'error': '房间不存在'}), 404
         except Exception as e:
             logger.error(f"归档房间失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/restore', methods=['POST'])
     def restore_room(live_id):
@@ -232,7 +296,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'error': '房间不存在'}), 404
         except Exception as e:
             logger.error(f"恢复房间失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/hard-delete', methods=['DELETE'])
     def hard_delete_room(live_id):
@@ -248,7 +312,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'error': '房间不存在'}), 404
         except Exception as e:
             logger.error(f"永久删除房间失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/messages', methods=['GET'])
     def get_room_messages(live_id):
@@ -317,7 +381,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取房间消息失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/contributors', methods=['GET'])
     def get_room_contributors(live_id):
@@ -346,7 +410,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取房间贡献榜失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/session-contributors', methods=['GET'])
     def get_session_contributors(live_id):
@@ -367,7 +431,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取场次贡献榜失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/contributors-by-date', methods=['GET'])
     def get_contributors_by_date():
@@ -403,7 +467,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify(result)
         except Exception as e:
             logger.error(f"按日期获取贡献榜失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/date-range', methods=['GET'])
     def get_date_range():
@@ -414,7 +478,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify(date_range)
         except Exception as e:
             logger.error(f"获取日期范围失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/stats', methods=['GET'])
     def get_room_stats(live_id):
@@ -458,7 +522,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取房间统计失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/stats/summary', methods=['GET'])
     def get_stats_summary():
@@ -468,7 +532,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify(summary)
         except Exception as e:
             logger.error(f"获取统计摘要失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/top-likers', methods=['GET'])
     def get_top_likers_route():
@@ -490,7 +554,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取累积点赞榜失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/current-session', methods=['GET'])
     def get_current_session(live_id):
@@ -530,7 +594,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取当前直播场次失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/sessions', methods=['GET'])
     def get_room_sessions(live_id):
@@ -552,7 +616,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'sessions': sessions})
         except Exception as e:
             logger.error(f"获取直播场次列表失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/sessions/stats', methods=['GET'])
     def get_room_sessions_stats(live_id):
@@ -573,7 +637,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'stats': stats})
         except Exception as e:
             logger.error(f"获取聚合统计数据失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/<live_id>/config', methods=['PUT', 'PATCH'])
     def update_room_config(live_id):
@@ -598,7 +662,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"获取房间配置失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/sessions/stats', methods=['GET'])
     def get_all_sessions_stats():
@@ -614,7 +678,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify({'stats': stats})
         except Exception as e:
             logger.error(f"获取全局聚合统计数据失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/sessions/<int:session_id>', methods=['GET'])
     def get_session_detail(session_id):
@@ -672,7 +736,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify(result)
         except Exception as e:
             logger.error(f"获取场次详情失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     def _get_user_messages_response(live_id=None):
         """获取用户在指定房间、场次或日期范围内的消息记录"""
@@ -721,7 +785,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             return jsonify(result)
         except Exception as e:
             logger.error(f"获取用户消息失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     def _search_users_response(live_id=None):
         """按用户名搜索匹配用户列表。"""
@@ -759,7 +823,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
             })
         except Exception as e:
             logger.error(f"搜索用户失败: {e}")
-            return jsonify({'error': str(e)}), 500
+            return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
 
     @rooms_bp.route('/user-search', methods=['GET'])
     def search_all_users():

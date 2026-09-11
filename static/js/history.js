@@ -86,7 +86,7 @@ const app = new Vue({
             }
         },
         goToRoom(liveId) {
-            window.location.href = `/room/${encodeURIComponent(liveId)}`;
+            const _pfx = document.body.dataset.adminPrefix || ''; window.location.href = `${_pfx}/room/${encodeURIComponent(liveId)}`;
         },
         formatNumber(value) {
             const number = Number(value || 0);
