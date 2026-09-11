@@ -299,7 +299,7 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
             data = {
                 'thing2': {'value': title},
                 'thing4': {'value': desc},
-                'thing10': {'value': f'剩余通知次数：剩余{remain}次'[:20]},
+                'thing10': {'value': f'剩余通知次数：{remain}次'[:20]},
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M')},
             }
             try:
