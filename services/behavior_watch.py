@@ -279,7 +279,9 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
         event_name = EVENT_NAMES[etype]
         now = datetime.now()
         title = (f"{nick}＞{room_name or live_id}")[:20]
-        desc = (f"内容：{detail or ''}")[:20]
+        # thing4 描述前缀：礼物=送出：/弹幕=弹幕：/其余=内容：
+        _prefix = '送出：' if etype == 'gift' else ('弹幕：' if etype == 'chat' else '内容：')
+        desc = (_prefix + (detail or ''))[:20]
 
         # 命中即记录运行日志；推送开关(feature_enabled)只控制是否推微信，不影响命中记录
         push_allowed = feature_enabled(etype)
@@ -297,7 +299,7 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
             data = {
                 'thing2': {'value': title},
                 'thing4': {'value': desc},
-                'thing10': {'value': f'剩余{remain}次'[:20]},
+                'thing10': {'value': f'剩余通知次数：剩余{remain}次'[:20]},
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M')},
             }
             try:
