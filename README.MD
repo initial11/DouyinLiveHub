@@ -1,131 +1,52 @@
-# DouyinLiveHub
+# DouyinLiveHub — 抖音直播监控后端（泽门小助手）
 
-一个用于学习 WebSocket、Protobuf 解析与实时数据可视化的个人练手项目。围绕直播场景的公开互动信息（弹幕、礼物、点赞）做本地化记录与图表展示，方便按时段回看、按用户名检索个人历史互动。
+Flask + MySQL + WebSocket 的抖音直播监控与微信小程序后端。
+前端：starwatch-miniapp（Gitee 私有仓库）。
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/downloads/)
-[![Flask](https://img.shields.io/badge/Flask-3.0%2B-green)](https://flask.palletsprojects.com/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docs.docker.com/compose/)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+## 核心能力
 
-> 所有截图均为脱敏 Mock 数据，主播昵称、用户名、礼物记录均为虚构，仅供界面演示。
+- **开播检测**：reflow → enter → 直播页 HTML 三通道轮询（~1.1s 周期）；开播时间口径 = 检测命中时刻（system_events `detected` 埋点，历史页与推送均用此时刻）
+- **WS 消息消费**（ws_handlers/）：弹幕、礼物、进出、点赞、房间统计（RoomStats 与 RoomUserSeq 双源取峰值）、粉丝团灯牌事件、**特权飘屏/醒目留言识别入库**（chat_messages.message_type = screen/privilege，身份取数字 id_str）
+- **行为监控**（services/behavior_watch.py）：被监控用户在监控房间的首条弹幕/首份礼物/连麦上麦——**命中即写运行日志**，功能开关只控制是否推微信；下播自动生成逐条总结（礼物行带【礼物×N】累计X钻 + 合计行）
+- **微信订阅消息推送**：64 路线程池并发 + 连接池复用 + 额度批量落账；收到 43101 自动清零本地额度对齐微信侧
+- **小程序 API**（api/mini_program.py）：状态/历史/运行日志/单场报告与贡献榜/订阅额度/免打扰/仅推陈泽主账号/隐藏工具解锁/**粉丝团查询**/功能开关
+- **灯牌查询**：观众×主播点对点查粉丝团等级与点亮状态（user_fans_club_status：1=点亮 2=熄灭）；**抖音号→sec_uid** 走 iesdouyin 游客接口 `web/api/v2/user/info/?unique_id=`（免 Cookie 免签名）；主播昵称同源获取（1h 缓存）
+- **动态**：抖音作品更新轮询（work_watch，只报检测命中）+ 微博动态
+- **管理后台**：模板 templates/mp_users.html + api/mp_admin.py（订阅用户管理、行为监控配置、推送/事件日志）
 
----
+## 数据库（douyin_live）
 
-## 一、功能介绍
+- 监控表：live_rooms / live_sessions / room_stats / chat_messages / gift_messages / user_contributions / system_events
+- 小程序表（2026-09-11 由 5 个 JSON 文件迁入）：**mp_users**（已知列 + extra 兜底列）/ **mp_kv**（功能开关+行为配置）/ **mp_behavior_events** / **mp_push_logs**——读写统一走 `services/mp_mysql_store.py`，随每日 mysqldump 自动备份
 
-### 1. 首页：本地房间列表
+## 目录
 
-![首页](docs/screenshots/01-home.png)
+```
+api/            mini_program 小程序API | rooms 后台数据 | mp_admin 用户面板 | dynamics 动态
+services/       room_manager 检测循环 | data_service 数据库层 | behavior_watch 行为监控
+                push_log 推送日志 | work_watch 作品轮询 | mp_mysql_store 小程序存储适配层
+ws_handlers/    抖音 WS 消息分发（弹幕/礼物/飘屏/连麦/粉丝团/RoomStats）
+crawler/        fetcher 抓取与签名 | js/ a_bogus 等签名脚本
+models/         SQLAlchemy 模型
+scripts/        运维与迁移脚本（db_backup 每日备份、JSON→MySQL 迁移等）
+templates/      管理后台页面（mp_users.html）
+data/           运行时数据（Cookie/缓存/图标/采样），【不入库】
+```
 
-- 在本地维护一个感兴趣的房间清单，连接异常时按预设策略尝试恢复。
-- 顶部 KPI 卡片汇总「主页房间数 / 运行中 / 等待开播 / 已停止 / 已归档」。
-- 表格每行展示运行状态 + 直播状态 + 常用操作（查看 / 启停 / 归档），相关网络与凭据配置可在界面即时切换。
-- 「归档管理」用于把不再关注的房间从主页移出，原有本地记录保留不删除。
-
-### 2. 房间详情：实时数据看板
-
-![房间详情](docs/screenshots/02-room.png)
-
-- 通过 Socket.IO 把当前会话内的互动数据推送到前端，便于实时观察。
-- 顶部卡片汇总当场指标：开播时间、直播时长、本场收入、礼物、弹幕、点赞、峰值观看。
-- 右侧贡献榜 + 点赞榜双 Tab，支持按用户名快速过滤本场参与者。
-- 用户等级、粉丝团等级以对应图标呈现，便于一眼识别。
-
-### 3. 数据统计：趋势与回顾
-
-![数据统计](docs/screenshots/03-stats.png)
-
-- 时间维度覆盖近 7 天 / 近 30 天 / 按月 / 按年 / 总览 / 自定义日期范围。
-- 4 张核心 KPI 卡片 + 副指标行（峰值观看、直播时长、平均时长、场均收入），「场均」分母剔除零值场次，反映真实表现。
-- 趋势图可切换收入 / 礼物 / 点赞 / 峰值观看四种指标。
-- 下方贡献榜与场次列表跟随筛选条件联动。
-
-### 4. 用户名检索：快速定位
-
-![用户搜索激活](docs/screenshots/04-search.png)
-
-- 在统计页输入用户名，约 350 ms 自动触发模糊匹配，无需手动回车。
-- 下拉列出多房间命中候选，附带昵称、所属房间、用户 ID、消息数及累积价值。
-
-### 5. 用户卡片：个人互动回顾
-
-![用户卡片](docs/screenshots/05-user-modal.png)
-
-- 头像、昵称、用户等级、粉丝团等级、关注/粉丝数一目了然。
-- 头部 4 张 chip 概览「消息总数 / 弹幕 / 礼物 / 点赞」，与下方 3 个 Tab 在视觉与语义上分离。
-- 下方 Tab 可按全部 / 弹幕 / 礼物切换，明细带时间戳与等级标识。
-
-### 其它
-
-- 登录保护：环境变量配置账号密码后，未登录访问直接跳 `/login`。
-- 网络配置：支持 HTTP / SOCKS5 代理与运行时 Cookie 配置，方便在不同网络环境下调试。
-- 数据保留策略：`DATA_RETENTION_DAYS=0` 表示永久保留本地数据。
-
----
-
-## 二、快速开始
-
-### 推荐：Docker Compose
+## 部署
 
 ```bash
-git clone https://github.com/<your-org>/DouyinLiveHub.git
-cd DouyinLiveHub
-cp .env.example .env          # 至少改一下 SECRET_KEY 和登录密码
-docker compose up -d --build
+docker compose up -d        # app=douyin-live-monitor:7654 + db=douyin-live-mysql
 ```
 
-启动完成后访问：
+- 环境变量见 `.env`（数据库/SECRET_KEY/WX 密钥/后台账号，**不入库**）
+- 健康检查：`GET /healthz`
+- 管理后台：`/mp-users`（Web 登录）
 
-```
-http://localhost:7654
-```
+## 运维要点
 
-如果 `.env` 里配置了 `AUTH_USERNAME` 和 `AUTH_PASSWORD`，首次访问会跳到 `/login`。
-
-最小 `.env` 关键项：
-
-```env
-APP_PORT=7654
-SECRET_KEY=换成随机串
-AUTH_USERNAME=admin
-AUTH_PASSWORD=换成强密码
-# MySQL 由 docker-compose 起，本机直连不用改
-MYSQL_ROOT_PASSWORD=root123
-MYSQL_PASSWORD=douyin123
-# 收不到礼物时再填，可在首页 Cookie 设置里覆盖
-DOUYIN_COOKIE=
-```
-
-### 备选：本地 uv
-
-需要 Python 3.11+、uv、可访问的 MySQL 8。
-
-```bash
-cp .env.example .env
-./scripts/install.sh          # uv sync
-./scripts/init-db.sh          # 创建表
-./scripts/run.sh              # 启动 app.py
-```
-
-完整环境变量与故障排查见 [`.env.example`](.env.example) 与 [`docs/`](docs/)。
-
----
-
-## 三、免责声明
-
-本项目仅用于个人学习研究与技术交流，**严禁**用于以下用途：
-
-- 商业谋利、广告获客、二次售卖采集数据。
-- 破坏抖音及第三方系统、扰乱平台秩序、规避风控。
-- 盗取、贩卖、滥用用户个人信息、隐私或登录凭证。
-- 任何违反所在国家或地区法律法规的行为。
-
-使用者需自行承担因不当使用产生的全部法律风险与后果。本项目作者不对滥用造成的任何损害负责。
-
-如本项目内容涉及侵权或其他权益问题，请通过 issue 或邮件联系维护者，确认后会在合理时间内处理。
-
----
-
-## 致谢
-
-本项目基于 [saermart/DouyinLiveWebFetcher](https://github.com/saermart/DouyinLiveWebFetcher) 二次开发，采用 GNU Affero General Public License v3.0。
+- 日志：`logs/app_YYYY-MM-DD.log`（`docker logs` 只有 WARNING 级以上）
+- 备份：`scripts/db_backup.sh` 每日 04:00 整库 mysqldump → /www/backup/database/（7 天轮转）
+- 恢复 .py 备份后必须删 `__pycache__` 再重启
+- 改代码：改完提交并 `git push gitee main`（Gitee 私有仓库；令牌嵌在 remote URL，仅 root 可读）
+- Cookie 失效征兆：礼物断流入库归零而礼物榜消息仍在刷 → 更新 `data/douyin_cookie.txt` 后重启容器
