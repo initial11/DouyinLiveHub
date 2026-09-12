@@ -384,9 +384,11 @@ def append_event(etype, user_name, room_name, content, success=True, kind=''):
 
 
 def list_events(etype, limit=50):
+    """按类型列事件；etype 为空/None 时返回全部类型。"""
     with _LOCK:
         events = _events_load()
-    events = [e for e in events if e.get('etype') == etype]
+    if etype:
+        events = [e for e in events if e.get('etype') == etype]
     events.reverse()
     return events[:max(1, min(int(limit or 50), 200))]
 

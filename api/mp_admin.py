@@ -291,7 +291,8 @@ def init_mp_admin_api(data_service=None):
         limit = request.args.get('limit', 100)
         try:
             from services.behavior_watch import list_events
-            return ok({'list': list_events(etype if etype in ('chat','gift','mic') else None, limit), 'total': 0})
+            lst = list_events(etype if etype in ('chat', 'gift', 'mic') else None, limit)
+            return ok({'list': lst, 'total': len(lst)})
         except Exception as e:
             return fail(1, str(e))
 
