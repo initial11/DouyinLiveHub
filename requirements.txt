@@ -37,3 +37,4 @@ python-dotenv>=1.0.0
 # Other
 gevent>=23.9.0
 gevent-websocket>=0.10.1
+PySocks

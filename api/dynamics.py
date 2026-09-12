@@ -311,7 +311,7 @@ def _home_tunnel_proxies():
         sock = socket.socket()
         sock.settimeout(1.5)
         try:
-            sock.connect(('127.0.0.1', 7891))
+            sock.connect(('172.20.0.1', 7891))
             _HOME_TUNNEL.update(available=True)
         except OSError:
             _HOME_TUNNEL.update(available=False)
@@ -319,7 +319,7 @@ def _home_tunnel_proxies():
             sock.close()
         _HOME_TUNNEL['checked_at'] = now
     if _HOME_TUNNEL['available']:
-        return {'http': 'http://127.0.0.1:7891', 'https': 'http://127.0.0.1:7891'}
+        return {'http': 'socks5h://172.20.0.1:7891', 'https': 'socks5h://172.20.0.1:7891'}
     return None
 
 
