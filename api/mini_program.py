@@ -509,7 +509,11 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
     sent = 0
     tasks = []
     for openid, rec in store.items():
-        if etype not in (rec.get('types') or []):
+        rec_types = rec.get('types') or []
+        # 总开关主闸（2026-09-12）：types 无 'live'（首页实时推送关闭）时全类型停发
+        if 'live' not in rec_types:
+            continue
+        if etype not in rec_types:
             continue
         # 「仅推送陈泽主账号」：开启时只推主账号的通知；
         # 关闭时首页账号跟随推送总开关定死推送（不受传媒监控页订阅开关影响），
