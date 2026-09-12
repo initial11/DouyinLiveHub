@@ -241,6 +241,10 @@ class WebDouyinLiveFetcher:
                                 self._dump_screen_payload('PrivilegeScreen', msg.payload, e)
                         elif method == 'WebcastRoomStatsMessage':
                             self._handle_room_stats(RoomStatsMessage().parse(msg.payload))
+                        elif method == 'WebcastFansclubMessage':
+                            # 连麦检测载体之一（在麦粉丝团成员名单快照）：
+                            # 方法名不含 link，必须显式路由，否则掉进未知采样器连麦检测失效
+                            self._handle_link_message(method, msg.payload)
                         elif 'link' in method.lower():
                             # 连麦检测改走 WS 消息流：enter linker_map 已被抖音
                             # 降级清空（2026-09-08 实测），长连接推送不受风控影响
