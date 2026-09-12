@@ -1196,6 +1196,7 @@ def init_mini_program_api(data_service, room_manager):
                 dt = datetime.datetime.fromtimestamp(lg.get('ts') or 0)
                 items.append({
                     'id': lg.get('ts'),
+                    'ts': lg.get('ts'),
                     'time': dt.strftime('%Y-%m-%d %H:%M:%S'),
                     'streamer': lg.get('streamer') or '',
                     'desc': (lg.get('streamer') or '主播') + (' 测试推送已发送' if lg.get('source') == 'test' else ' ' + type_desc.get(etype, '提醒已推送')),
