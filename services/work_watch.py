@@ -44,8 +44,19 @@ def _save_state(state):
         logger.warning(f'写入作品状态失败: {e}')
 
 
+_CHECK_LOCK = threading.Lock()
+
+
 def check_once(data_service=None):
-    """执行一轮新作品检测。返回触发推送的条数。"""
+    """执行一轮新作品检测。返回触发推送的条数。（串行化：防止手动触发与轮询并发重复推送）"""
+    with _CHECK_LOCK:
+        return _check_once_inner(data_service)
+
+
+def _check_once_inner(data_service=None):
+    """执行一轮新作品检测的实际逻辑。"""
+    from datetime import datetime
+
     from api.dynamics import _get_douyin_targets, fetch_douyin_posts, _load_cache
     from api.mini_program import notify_event
 
@@ -80,6 +91,8 @@ def check_once(data_service=None):
                     streamer_id=live_id,
                     detail=detail,
                     page='pages/dynamic/dynamic',
+                    # 推送时间口径=作品真实发布时刻（运行日志/微信通知均显示它）
+                    event_time=datetime.fromtimestamp(x.get('ts') or 0),
                     throttle_seconds=60,
                     work_meta={'cover': (x.get('images') or [''])[0] or '',
                                'publish_time': x.get('time') or '',

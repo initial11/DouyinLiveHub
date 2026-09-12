@@ -233,7 +233,7 @@ _WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, 
 
 def _send_subscribe_message(openid, template_id, page, data,
                             etype='', streamer='', source='event', detail='',
-                            work_meta=None, update_credit=True):
+                            work_meta=None, update_credit=True, ts=None):
     token = _wechat_access_token()
     url = 'https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=%s' % token
     payload = {
@@ -283,7 +283,7 @@ def _send_subscribe_message(openid, template_id, page, data,
         append_push_log(openid, etype or '', template_id, page, success,
                         errcode=resp.get('errcode'), errmsg=resp.get('errmsg'),
                         streamer=streamer, source=source, detail=detail,
-                        work_meta=work_meta)
+                        work_meta=work_meta, ts=ts)
     except Exception as e:
         logger.warning(f'推送日志记录失败: {e}')
     return success
@@ -506,6 +506,7 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         store = _load_store()
     # 推送时间口径：优先用事件真实发生时刻（如开播=检测命中时刻），并带秒显示
     now = event_time if event_time is not None else datetime.now()
+    event_ts = int(event_time.timestamp()) if event_time is not None else None
     sent = 0
     tasks = []
     for openid, rec in store.items():
@@ -553,7 +554,7 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         futures = {pool.submit(
             _send_subscribe_message, oid, template_id, page, dt,
             etype=etype, streamer=streamer_name, source='event',
-            detail=detail, work_meta=work_meta, update_credit=False): (oid, key)
+            detail=detail, work_meta=work_meta, update_credit=False, ts=event_ts): (oid, key)
             for oid, key, dt in tasks}
         for fut, (oid, key) in futures.items():
             try:

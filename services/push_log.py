@@ -28,13 +28,13 @@ def _save(logs):
     mp_mysql_store.push_logs_save(logs)
 
 
-def append_push_log(openid, etype, template_id, page, success, errcode=None, errmsg=None, streamer='', source='event', detail='', work_meta=None):
-    """记录一次订阅消息发送。source: event=事件触发 / test=手动测试。
+def append_push_log(openid, etype, template_id, page, success, errcode=None, errmsg=None, streamer='', source='event', detail='', work_meta=None, ts=None):
+    """记录一次订阅消息发送。source: event=事件触发 / test=手动测试。ts 可指定事件真实时刻（如作品发布时刻）。
 
     detail: 事件摘要（作品=文案、弹幕=内容等），小程序运行日志页展示用。
     work_meta: 作品事件附加信息 dict（cover/publish_time），有值才写入。"""
     entry = {
-        'ts': int(time.time()),
+        'ts': int(ts) if ts else int(time.time()),
         'openid': openid,
         'etype': etype,
         'source': source,
