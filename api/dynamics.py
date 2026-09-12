@@ -299,6 +299,30 @@ def _resolve_sec_uid(live_id, fetcher, cache, cache_key):
         return None, f'sec_uid 解析失败: {e}'
 
 
+# N1 反向隧道探测缓存：127.0.0.1:7891 = N1 tinyproxy（家宽出口），60s 探测一次
+_HOME_TUNNEL = {'checked_at': 0.0, 'available': False}
+
+
+def _home_tunnel_proxies():
+    """N1 反向隧道在线时返回家宽出口代理，否则 None（直连）。探测结果缓存 60 秒。"""
+    import socket
+    now = time.time()
+    if now - _HOME_TUNNEL['checked_at'] > 60:
+        sock = socket.socket()
+        sock.settimeout(1.5)
+        try:
+            sock.connect(('127.0.0.1', 7891))
+            _HOME_TUNNEL.update(available=True)
+        except OSError:
+            _HOME_TUNNEL.update(available=False)
+        finally:
+            sock.close()
+        _HOME_TUNNEL['checked_at'] = now
+    if _HOME_TUNNEL['available']:
+        return {'http': 'http://127.0.0.1:7891', 'https': 'http://127.0.0.1:7891'}
+    return None
+
+
 def fetch_douyin_posts(live_id, display_name, avatar, cache):
     """拉取单个抖音博主最新作品，返回 (items, error)。"""
     fetcher = _get_douyin_fetcher(live_id)
@@ -331,7 +355,11 @@ def fetch_douyin_posts(live_id, display_name, avatar, cache):
             + '&a_bogus=' + str(a_bogus)
         headers = fetcher._headers_with_cookie({'msToken': _douyin_ms_token()})
         headers.update({'Referer': f'https://www.douyin.com/user/{sec_uid}?showTab=post'})
-        resp = fetcher.session.get(url, headers=headers, timeout=(4, 8))
+        # N1 反向隧道在线时走家宽出口（机房直连被 ArgusSecurityPlugin 403）
+        proxies = _home_tunnel_proxies()
+        resp = fetcher.session.get(url, headers=headers,
+                                   timeout=(6, 15) if proxies else (4, 8),
+                                   proxies=proxies)
         if resp.status_code == 200 and not resp.text:
             return [], '抖音返回空响应：需要有效 DOUYIN_COOKIE 或在 .env 配置代理'
         body = resp.json()
