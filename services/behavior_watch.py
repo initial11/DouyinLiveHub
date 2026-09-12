@@ -553,12 +553,19 @@ def start_linkmic_poller(data_service, interval=25):
 
 def get_watch_subscribers(etype):
 
-    """开启了对应提醒类型的订阅用户 openid 列表（含额度>0、非免打扰过滤）。"""
+    """开启了对应提醒类型的订阅用户 openid 列表（含额度>0、非免打扰过滤）。
+
+    总开关语义（2026-09-12）：types 含 'live'（首页实时推送开关）是全类型推送的
+    主闸——总开关关闭时弹幕/礼物/连麦提醒一并停发，各类型开关只在主闸之上生效。
+    """
     from api.mini_program import _load_store
     store = _load_store()
     out = []
     for openid, rec in store.items():
-        if etype not in (rec.get('types') or []):
+        types = rec.get('types') or []
+        if 'live' not in types:
+            continue
+        if etype not in types:
             continue
         if int(rec.get('credit_count') or 0) <= 0:
             continue
