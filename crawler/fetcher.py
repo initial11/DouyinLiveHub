@@ -157,6 +157,12 @@ _active_ttwid = ['']
 _ttwid_dead_at = [0.0]     # 上次判死时间，用于注册冷却
 
 
+# enter 接口出口：机房 IP 对 enter 有行为级风控（直连间歇性 200 空响应，2026-09-13 实测
+# 8 连发挂 3；N1 家宽出口 8/8 成功）。默认走家宽，隧道不可用时单次请求回退直连。
+_ENTER_PROXIES = {'http': __import__('os').getenv('ENTER_SOCKS_PROXY', 'socks5h://172.20.0.1:7891'),
+                  'https': __import__('os').getenv('ENTER_SOCKS_PROXY', 'socks5h://172.20.0.1:7891')}
+
+
 def _register_ttwid():
     """向 ttwid.bytedance.com 注册一个全新 ttwid（免登录设备标识）。"""
     try:
@@ -512,7 +518,10 @@ class DouyinLiveWebFetcher:
                 }
                 # 裸请求走独立 session：主 session 挂着旧 ttwid 等历史 Cookie，
                 # 混入 enter 请求反而触发风控（blive-monitor 方案=纯净 ttwid）
-                resp = requests.get(url, headers=headers, timeout=(3, 5))
+                try:
+                    resp = requests.get(url, headers=headers, timeout=(3, 5), proxies=_ENTER_PROXIES)
+                except requests.exceptions.RequestException:
+                    resp = requests.get(url, headers=headers, timeout=(3, 5))
                 if not resp.text:
                     last_err = f"空响应 (status={resp.status_code})"
                     # 空响应=当前 ttwid 被拉黑：立即弃用并重注册（下一尝试生效）
