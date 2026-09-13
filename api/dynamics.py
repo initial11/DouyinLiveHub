@@ -256,12 +256,13 @@ def _get_douyin_fetcher(live_id):
     """
     with _douyin_fetcher_lock:
         f = _douyin_fetchers.get(live_id)
-        cookie = (config.douyin_cookie_for(live_id) or '').strip()
+        # 作品检测固定用主 Cookie（2026-09-13 用户指定）：不随房间路由，首页账号作品也走主 cookie
+        cookie = (config.DOUYIN_COOKIE or '').strip()
         if f is not None and getattr(f, '_dynamics_cookie', None) != cookie:
             f = None
         if f is None:
             from crawler.fetcher import DouyinLiveWebFetcher
-            f = DouyinLiveWebFetcher(live_id)
+            f = DouyinLiveWebFetcher(live_id, douyin_cookie=cookie)
             f._dynamics_cookie = cookie
             _douyin_fetchers[live_id] = f
         return f
