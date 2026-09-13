@@ -147,3 +147,26 @@ def get_proxy_url():
     if not PROXY_ENABLED:
         return None
     return f"{PROXY_TYPE}://{PROXY_HOST}:{PROXY_PORT}"
+
+
+# ---------- 按房间路由登录 Cookie（2026-09-13） ----------
+# 首页三个固定推流账号用独立登录 Cookie（data/douyin_cookie_home.txt），其余房间用主 Cookie。
+DOUYIN_COOKIE_HOME = ''
+_DOUYIN_COOKIE_HOME_FILE = BASE_DIR / 'data' / 'douyin_cookie_home.txt'
+try:
+    if _DOUYIN_COOKIE_HOME_FILE.exists():
+        DOUYIN_COOKIE_HOME = _DOUYIN_COOKIE_HOME_FILE.read_text(encoding='utf-8').strip()
+except Exception:
+    pass
+
+HOME_COOKIE_LIVE_IDS = set(
+    x.strip() for x in os.getenv('HOME_COOKIE_LIVE_IDS', '9896719.,woaihualai666,76084627741').split(',') if x.strip()
+)
+
+
+def douyin_cookie_for(live_id):
+    """按 live_id 选登录 Cookie：首页账号用专属 Cookie，其余用主 Cookie。"""
+    lid = str(live_id or '').strip()
+    if lid in HOME_COOKIE_LIVE_IDS and DOUYIN_COOKIE_HOME:
+        return DOUYIN_COOKIE_HOME
+    return DOUYIN_COOKIE

@@ -359,7 +359,7 @@ class DouyinLiveWebFetcher:
         self.host = "https://www.douyin.com/"
         self.live_url = "https://live.douyin.com/"
         self.user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
-        self.douyin_cookie = (douyin_cookie if douyin_cookie is not None else config.DOUYIN_COOKIE).strip()
+        self.douyin_cookie = (douyin_cookie if douyin_cookie is not None else config.douyin_cookie_for(live_id)).strip()
         self._configured_cookies = self._parse_cookie(self.douyin_cookie)
         self.__ttwid = self._configured_cookies.get('ttwid')
         self.headers = {

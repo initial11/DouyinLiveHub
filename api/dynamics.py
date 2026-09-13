@@ -256,7 +256,7 @@ def _get_douyin_fetcher(live_id):
     """
     with _douyin_fetcher_lock:
         f = _douyin_fetchers.get(live_id)
-        cookie = (config.DOUYIN_COOKIE or '').strip()
+        cookie = (config.douyin_cookie_for(live_id) or '').strip()
         if f is not None and getattr(f, '_dynamics_cookie', None) != cookie:
             f = None
         if f is None:
