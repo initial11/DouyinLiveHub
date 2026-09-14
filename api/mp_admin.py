@@ -267,6 +267,19 @@ def init_mp_admin_api(data_service=None):
             return fail(1, str(e))
         return ok({'etype': etype, 'enabled': enabled, 'flags': get_feature_flags()})
 
+    @bp.route('/gift-collect', methods=['GET'])
+    def gift_collect_status():
+        """礼物采集总开关状态（作用范围：除首页账号外所有直播间）。"""
+        from services.gift_collect import enabled as _gc_enabled
+        return ok({'enabled': _gc_enabled()})
+
+    @bp.route('/gift-collect', methods=['POST'])
+    def gift_collect_set():
+        from services.gift_collect import enabled as _gc_enabled, set_enabled as _gc_set
+        data = request.get_json(silent=True) or {}
+        enabled = _gc_set(bool(data.get('enabled', True)))
+        return ok({'enabled': enabled})
+
     @bp.route('/push-logs/<int:ts>', methods=['DELETE'])
     def delete_push_log(ts):
         """按时间戳删除单条推送日志。"""

@@ -255,6 +255,26 @@
                     </label>
                 </div>
             </div>
+            <!-- 礼物采集总开关（除首页账号外） -->
+            <div class="px-6 pb-5">
+                <div class="border rounded-xl p-4 flex items-center justify-between gap-3"
+                     :class="giftCollect ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'">
+                    <div>
+                        <div class="font-bold text-gray-900">礼物采集（除首页账号）</div>
+                        <div class="text-sm" :class="giftCollect ? 'text-green-600' : 'text-red-500'"
+                             v-text="giftCollect ? '采集中' : '已停止采集'"></div>
+                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「后端采集账号异常」。首页账号不受影响。</div>
+                    </div>
+                    <label class="inline-flex items-center cursor-pointer">
+                        <input type="checkbox" :checked="giftCollect" @change="toggleGiftCollect($event.target.checked)" class="sr-only">
+                        <span class="relative inline-block w-12 h-6 rounded-full transition-colors"
+                              :class="giftCollect ? 'bg-green-500' : 'bg-gray-300'">
+                            <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
+                                  :style="giftCollect ? 'transform:translateX(24px)' : ''"></span>
+                        </span>
+                    </label>
+                </div>
+            </div>
             <div class="px-6 pb-5 text-xs text-gray-400">开关状态保存在服务器 feature_flags.json，重启不丢失。</div>
         </div>
 
@@ -568,6 +588,7 @@
             typeFilter: 'all',
             streamerFilter: '',
             flags: {},
+            giftCollect: true,
             behavior: { users: [], rooms: [], events: [], event_names: {} },
             behaviorUserInput: { id: '', name: '' },
             behaviorLookup: { kw: '', list: [] },
@@ -643,7 +664,7 @@
             switchTab(t) {
                 this.tab = t;
                 if (t === 'logs') this.loadLogs(); else this.loadAll();
-                if (t === 'global-types') this.loadFlags();
+                if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); }
                 if (t === 'behavior') this.loadBehavior();
             },
             async clearPushLogs() {
@@ -796,6 +817,27 @@
             },
             typeGlobalCount(key) {
                 return this.users.filter(u => u.types.includes(key)).length;
+            },
+            async loadGiftCollect() {
+                try {
+                    const d = await this.api('/api/mp-admin/gift-collect');
+                    this.giftCollect = d.enabled !== false;
+                } catch (e) {}
+            },
+            async toggleGiftCollect(enabled) {
+                const prev = this.giftCollect;
+                this.giftCollect = enabled;
+                try {
+                    const d = await this.api('/api/mp-admin/gift-collect', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: enabled })
+                    });
+                    this.giftCollect = d.enabled;
+                } catch (e) {
+                    this.giftCollect = prev;
+                    alert('保存失败: ' + e.message);
+                }
             },
             async saveUserRecord(u) {
                 await this.api('/api/mp-admin/users', {

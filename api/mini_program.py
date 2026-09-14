@@ -1083,7 +1083,14 @@ def init_mini_program_api(data_service, room_manager):
                 return fail(1, '未找到直播场次')
 
             room = data_service.get_live_room(session_obj.live_id)
-            return ok(build_session_report(data_service, session_obj, room))
+            report = build_session_report(data_service, session_obj, room)
+            # 礼物采集开关：关闭且非首页账号时，贡献榜空态提示改「后端采集账号异常」
+            try:
+                from services.gift_collect import enabled as _gc_enabled
+                report['gift_collect_off'] = (not _gc_enabled()) and (session_obj.live_id not in HOME_STREAMER_IDS)
+            except Exception:
+                report['gift_collect_off'] = False
+            return ok(report)
         except Exception as e:
             logger.error(f"/api/mini-program/live-report/session 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
