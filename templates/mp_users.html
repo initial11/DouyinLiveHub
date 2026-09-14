@@ -263,7 +263,7 @@
                         <div class="font-bold text-gray-900">礼物采集（除首页账号）</div>
                         <div class="text-sm" :class="giftCollect ? 'text-green-600' : 'text-red-500'"
                              v-text="giftCollect ? '采集中' : '已停止采集'"></div>
-                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「后端采集账号异常」。首页账号不受影响。</div>
+                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「该账号已关闭礼物采集」。首页账号不受影响。</div>
                     </div>
                     <label class="inline-flex items-center cursor-pointer">
                         <input type="checkbox" :checked="giftCollect" @change="toggleGiftCollect($event.target.checked)" class="sr-only">
