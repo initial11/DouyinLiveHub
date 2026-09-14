@@ -1050,7 +1050,13 @@ def init_mini_program_api(data_service, room_manager):
                     'urls': [],
                     'ids': [],
                 })
-            return ok({'list': items, 'total': len(sessions), 'has_more': (offset + 50) < len(sessions)})
+            # 礼物采集开关：直播中实时数据入口文案需要（关闭且非首页账号时为 true）
+            try:
+                from services.gift_collect import enabled as _gc_enabled
+                gc_off = bool(live_id) and (not _gc_enabled()) and (live_id not in HOME_STREAMER_IDS)
+            except Exception:
+                gc_off = False
+            return ok({'list': items, 'total': len(sessions), 'has_more': (offset + 50) < len(sessions), 'gift_collect_off': gc_off})
         except Exception as e:
             logger.error(f"/api/history 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
