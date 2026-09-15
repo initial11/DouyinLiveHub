@@ -88,6 +88,8 @@ class MonitoredRoom:
     def stop(self):
         """停止监控"""
         self.shutdown_event.set()
+        if getattr(self, '_status_watch_stop', None):
+            self._status_watch_stop.set()
 
         # 停止 fetcher（如果存在且已启动）
         # 检查 fetcher 是否已初始化并尝试安全停止
@@ -189,6 +191,32 @@ class MonitoredRoom:
         except Exception as e:
             logger.error(f"检测直播状态时出错: {e}")
 
+    def _live_status_watch(self, stop_event):
+        """直播中并行接口巡检：每25秒用enter接口确认在线状态，
+        连续两次False即确认下播，立即结束场次并停WS，防止依赖WS静默超时导致检测滞后"""
+        while not stop_event.is_set() and not self.shutdown_event.is_set():
+            if stop_event.wait(25):
+                return
+            try:
+                is_live = self.fetcher.get_room_status()
+                if is_live is False:
+                    stop_event.wait(3)
+                    if stop_event.is_set():
+                        return
+                    if self.fetcher.get_room_status() is False:
+                        logger.info(f"[{self.live_id}] 接口确认已下播（并行巡检），结束场次")
+                        try:
+                            self.check_and_end_session_if_offline('接口确认已下播')
+                        except Exception as e:
+                            logger.warning(f"[{self.live_id}] 并行巡检结束场次异常: {e}")
+                        try:
+                            self.fetcher.stop()
+                        except Exception:
+                            pass
+                        return
+            except Exception as e:
+                logger.warning(f"[{self.live_id}] 状态巡检异常: {e}")
+
     def _monitor_loop(self):
         """监控循环（支持自动重连）"""
         from ws_handlers.handlers import WebDouyinLiveFetcher
@@ -277,7 +305,13 @@ class MonitoredRoom:
                             break
 
                         # 启动WebSocket连接（阻塞直到断开）
+                        # 并行接口巡检：防止WS静默期下播检测滞后
+                        self._status_watch_stop = threading.Event()
+                        threading.Thread(target=self._live_status_watch,
+                                         args=(self._status_watch_stop,),
+                                         daemon=True).start()
                         self.fetcher.start()
+                        self._status_watch_stop.set()
 
                 except Exception as e:
                     # 如果是停止信号导致的异常，直接退出
