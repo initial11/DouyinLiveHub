@@ -501,8 +501,8 @@ def get_anchor_fansclub_total(live_id, fetcher=None):
     链路：enter 解析 sec_uid -> webcast/user/profile/（登录cookie）读 fans_club.total_fans_count。
     """
     try:
-        from config import douyin_cookie_for
-        cookie = (douyin_cookie_for(str(live_id)) or '').strip()[:2000]
+        from config import DOUYIN_COOKIE
+        cookie = (DOUYIN_COOKIE or '').strip()[:2000]
         fetcher = fetcher or _get_douyin_fetcher(str(live_id))
         cache = _load_cache()
         sec_uid, _err = _resolve_sec_uid(str(live_id), fetcher, cache, 'secuid:' + str(live_id))
