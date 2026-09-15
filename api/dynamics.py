@@ -495,6 +495,32 @@ def _fetch_anchor_profile(live_id):
         return None
 
 
+def get_anchor_fansclub_total(live_id, fetcher=None):
+    """主播粉丝团总人数（供场次起止记录，计算新增粉丝团）。失败返回 None。
+
+    链路：enter 解析 sec_uid -> webcast/user/profile/（登录cookie）读 fans_club.total_fans_count。
+    """
+    try:
+        from config import douyin_cookie_for
+        cookie = (douyin_cookie_for(str(live_id)) or '').strip()[:2000]
+        fetcher = fetcher or _get_douyin_fetcher(str(live_id))
+        cache = _load_cache()
+        sec_uid, _err = _resolve_sec_uid(str(live_id), fetcher, cache, 'secuid:' + str(live_id))
+        if not sec_uid:
+            return None
+        r = requests.get('https://live.douyin.com/webcast/user/profile/',
+            params={'aid': '6383', 'device_platform': 'web',
+                    'sec_target_uid': sec_uid, 'sec_anchor_id': sec_uid},
+            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                     'Referer': 'https://www.douyin.com/', 'Cookie': cookie},
+            timeout=(3, 8))
+        up = ((r.json() or {}).get('data') or {}).get('user_profile') or {}
+        total = (up.get('fans_club') or {}).get('total_fans_count')
+        return int(total) if total is not None else None
+    except Exception:
+        return None
+
+
 def get_anchor_follower_count(live_id):
     """获取主播当前粉丝数（供场次起止记录，计算新增粉丝）。失败返回 None。"""
     profile = _fetch_anchor_profile(live_id)

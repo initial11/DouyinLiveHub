@@ -1269,6 +1269,13 @@ class DataService:
             session_obj = session.query(LiveSession).filter(LiveSession.id == session_id).first()
             if session_obj:
                 session_obj.follower_count_end = int(follower_count)
+                try:
+                    from api.dynamics import get_anchor_fansclub_total
+                    _fc = get_anchor_fansclub_total(session_obj.live_id)
+                    if _fc is not None:
+                        session_obj.fansclub_end = int(_fc)
+                except Exception as _fe:
+                    logger.warning(f"记录粉丝团人数失败: {_fe}")
                 session.commit()
                 return True
             return False

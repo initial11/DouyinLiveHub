@@ -760,6 +760,7 @@ def build_session_report(data_service, session_obj, room):
         'follower_start': session_obj.follower_count_start,
         'follower_end': session_obj.follower_count_end,
         'new_followers': int(session_obj.follower_count_end - session_obj.follower_count_start) if (session_obj.follower_count_start is not None and session_obj.follower_count_end is not None) else None,
+        'new_fansclub': int(session_obj.fansclub_end - session_obj.fansclub_start) if (session_obj.fansclub_start is not None and session_obj.fansclub_end is not None) else None,
         'online_count_avg': 0,
         # 礼物 / 弹幕 / 点赞
         'gift_diamond_total': float(session_obj.total_income or 0),

@@ -221,6 +221,8 @@ class LiveSession(Base):
     peak_viewer_count = Column(Integer, nullable=True, comment='峰值观看人数')
     follower_count_start = Column(Integer, nullable=True, comment='开播时主播粉丝数')
     follower_count_end = Column(Integer, nullable=True, comment='下播时主播粉丝数')
+    fansclub_start = Column(Integer, nullable=True, comment='开播时粉丝团总人数')
+    fansclub_end = Column(Integer, nullable=True, comment='下播时粉丝团总人数')
     created_at = Column(DateTime, nullable=False, default=get_china_now, comment='创建时间')
     updated_at = Column(DateTime, nullable=False, default=get_china_now, onupdate=get_china_now, comment='更新时间')
 
