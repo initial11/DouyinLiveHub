@@ -874,6 +874,38 @@ def _openid_by_token(token):
     return _TOKEN_INDEX.get(token)
 
 
+_NONCE_SEEN = {}
+_NONCE_LOCK = threading.Lock()
+
+
+def _mp_sign_check(token, ts, sign, headers):
+    """签名校验（v2 带nonce防重放 / v1 兼容 / sign_v2_only.flag 弃用老版）。
+    返回错误消息或 None。"""
+    ver = headers.get('X-Sign-Version') or ''
+    if ver == 'v2':
+        nonce = headers.get('X-Nonce') or ''
+        if not nonce:
+            return '缺少 X-Nonce'
+        expect = hashlib.md5((MP_SIGN_SALT + str(token) + str(ts) + str(nonce)).encode('utf-8')).hexdigest()
+        if sign != expect:
+            return '签名校验失败'
+        with _NONCE_LOCK:
+            now = time.time()
+            if nonce in _NONCE_SEEN and now - _NONCE_SEEN[nonce] < MP_TS_WINDOW + 60:
+                return '重复请求'
+            _NONCE_SEEN[nonce] = now
+            if len(_NONCE_SEEN) > 20000:
+                cut = now - (MP_TS_WINDOW + 60)
+                for k in [k for k, v in _NONCE_SEEN.items() if v < cut]:
+                    _NONCE_SEEN.pop(k, None)
+        return None
+    if os.path.exists(os.path.join(_DATA_DIR, 'sign_v2_only.flag')):
+        return '请更新小程序版本'
+    if sign != _mp_sign_expected(token, ts):
+        return '签名校验失败，请重新打开小程序'
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Blueprint
 # ---------------------------------------------------------------------------
@@ -910,8 +942,9 @@ def init_mini_program_api(data_service, room_manager):
         if abs(time.time() - ts_i) > MP_TS_WINDOW:
             return jsonify({'code': 401, 'msg': '请求已过期，请重试'}), 401
         if path == '/api/get_openid':
-            if sign != _mp_sign_expected('', ts):
-                return jsonify({'code': 401, 'msg': '签名校验失败'}), 401
+            _err = _mp_sign_check('', ts, sign, request.headers)
+            if _err:
+                return jsonify({'code': 401, 'msg': _err}), 401
             return None
         token = request.headers.get('X-Token') or ''
         if not token:
@@ -930,8 +963,11 @@ def init_mini_program_api(data_service, room_manager):
                 if k == 'userToken':
                     token = v
                     break
-        if not token or sign != _mp_sign_expected(token, ts):
+        if not token:
             return jsonify({'code': 401, 'msg': '签名校验失败，请重新打开小程序'}), 401
+        _err = _mp_sign_check(token, ts, sign, request.headers)
+        if _err:
+            return jsonify({'code': 401, 'msg': _err}), 401
         openid = _openid_by_token(token)
         if not openid:
             return jsonify({'code': 401, 'msg': '登录态失效，请重新打开小程序'}), 401
