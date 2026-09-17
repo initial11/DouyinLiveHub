@@ -1422,9 +1422,9 @@ class WebDouyinLiveFetcher:
                     # 被监控用户在麦检测（id_str 明文，2026-09-09 荷包蛋房间标定）
                     self._detect_monitored_linkmic(data, lm_now)
         except Exception as e:
-            self.log.debug(f"[连麦观测] 异常: {e}")
+            self.log.warning(f"[连麦观测] 异常: {e}")
 
-    def _detect_monitored_linkmic(self, data):
+    def _detect_monitored_linkmic(self, data, lm_now=None):
         """被监控用户在麦检测（载体：WebcastFansclubMessage 在麦名单快照）。
 
         FansclubMessage 每 ~5 分钟全量推送本房间粉丝团连麦成员名单，
