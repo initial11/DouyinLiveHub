@@ -404,7 +404,9 @@ class WebDouyinLiveFetcher:
                 label, self.live_id, self.anchor_name, name or '?', content[:60], sec or '-'))
             try:
                 if self.current_session_id and content:
-                    self.manager.data_service.save_chat_message(
+                    # 2026-09-18 修复：self.manager 不存在（本类无 manager 属性），
+                    # 与普通弹幕路径统一走 monitored_room.manager
+                    self.monitored_room.manager.data_service.save_chat_message(
                         self.live_id,
                         live_session_id=self.current_session_id,
                         anchor_name=self.anchor_name,
