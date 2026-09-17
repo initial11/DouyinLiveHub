@@ -1389,16 +1389,18 @@ class WebDouyinLiveFetcher:
                 fc_now = time.time()
                 if fc_now - self._link_obs_last.get('_fansclub', 0) >= 300:
                     self._link_obs_last['_fansclub'] = fc_now
-                    try:
-                        sdir = os.path.join(os.path.dirname(os.path.dirname(
-                            os.path.abspath(__file__))), 'data', 'linkmic_samples')
-                        os.makedirs(sdir, exist_ok=True)
-                        fname = f"fansclub_{int(fc_now)}_{self.live_id}_{len(data)}.bin"
-                        with open(os.path.join(sdir, fname), 'wb') as f:
-                            f.write(data)
-                        self.log.info(f"[连麦观测] FansclubMessage已存样本 {fname}")
-                    except Exception as se:
-                        self.log.debug(f"[连麦观测] 粉丝团样本落盘失败: {se}")
+                    # 样本过滤：只落含监控 uid 的快照（09-18 防无限增长）
+                    if self._sample_has_monitored_uid(data):
+                        try:
+                            sdir = os.path.join(os.path.dirname(os.path.dirname(
+                                os.path.abspath(__file__))), 'data', 'linkmic_samples')
+                            os.makedirs(sdir, exist_ok=True)
+                            fname = f"fansclub_{int(fc_now)}_{self.live_id}_{len(data)}.bin"
+                            with open(os.path.join(sdir, fname), 'wb') as f:
+                                f.write(data)
+                            self.log.info(f"[连麦观测] FansclubMessage已存样本 {fname}")
+                        except Exception as se:
+                            self.log.debug(f"[连麦观测] 粉丝团样本落盘失败: {se}")
                     # 在麦粉丝团成员名单快照：被监控用户连麦检测的载体
                     self._detect_monitored_linkmic(data)
             if method == 'WebcastLinkMessage':
@@ -1410,21 +1412,48 @@ class WebDouyinLiveFetcher:
                     key = f'_linkmsg_{len(data)}'
                     if lm_now - self._link_obs_last.get(key, 0) >= 10:
                         self._link_obs_last[key] = lm_now
-                        # 全量落文件（日志长度不够深：观众用户对象在消息后段）
-                        try:
-                            sdir = os.path.join(os.path.dirname(os.path.dirname(
-                                os.path.abspath(__file__))), 'data', 'linkmic_samples')
-                            os.makedirs(sdir, exist_ok=True)
-                            fname = f"{int(lm_now)}_{self.live_id}_{len(data)}.bin"
-                            with open(os.path.join(sdir, fname), 'wb') as f:
-                                f.write(data)
-                            self.log.info(f"[连麦观测] LinkMessage成员事件已存样本 {fname}")
-                        except Exception as se:
-                            self.log.debug(f"[连麦观测] 样本落盘失败: {se}")
+                        # 样本过滤：只落含监控 uid 的样本（09-18 防无限增长）
+                        if self._sample_has_monitored_uid(data):
+                            try:
+                                sdir = os.path.join(os.path.dirname(os.path.dirname(
+                                    os.path.abspath(__file__))), 'data', 'linkmic_samples')
+                                os.makedirs(sdir, exist_ok=True)
+                                fname = f"{int(lm_now)}_{self.live_id}_{len(data)}.bin"
+                                with open(os.path.join(sdir, fname), 'wb') as f:
+                                    f.write(data)
+                                self.log.info(f"[连麦观测] LinkMessage成员事件已存样本 {fname}")
+                            except Exception as se:
+                                self.log.debug(f"[连麦观测] 样本落盘失败: {se}")
                     # 被监控用户在麦检测（id_str 明文，2026-09-09 荷包蛋房间标定）
                     self._detect_monitored_linkmic(data, lm_now)
         except Exception as e:
             self.log.warning(f"[连麦观测] 异常: {e}")
+
+    def _monitored_uids(self):
+        """监控名单 uid 集合（60s 缓存，供样本落盘过滤）。"""
+        now = time.time()
+        cache = getattr(self, '_mon_uid_cache', None)
+        if cache and now - cache[1] < 60:
+            return cache[0]
+        try:
+            from services.behavior_watch import get_config
+            cfg = get_config()
+            uids = set()
+            for u in (cfg.get('users') or []):
+                m_uid = str(u.get('id') or '')
+                if m_uid.isdigit() and len(m_uid) >= 10:
+                    uids.add(m_uid)
+        except Exception:
+            uids = set()
+        self._mon_uid_cache = (uids, now)
+        return uids
+
+    def _sample_has_monitored_uid(self, data):
+        """样本落盘过滤：仅当消息含监控 uid 字节才保存。"""
+        uids = self._monitored_uids()
+        if not uids:
+            return False
+        return any(u.encode() in data for u in uids)
 
     def _detect_monitored_linkmic(self, data, lm_now=None):
         """被监控用户在麦检测（载体：WebcastFansclubMessage 在麦名单快照）。
