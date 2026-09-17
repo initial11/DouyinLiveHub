@@ -915,6 +915,11 @@ def init_mini_program_api(data_service, room_manager):
             return None
         token = request.headers.get('X-Token') or ''
         if not token:
+            # 兼容 Authorization: Bearer <token>（对齐竞品规范，下一版前端切换）
+            _auth = request.headers.get('Authorization') or ''
+            if _auth.startswith('Bearer '):
+                token = _auth[7:].strip()
+        if not token:
             body0 = request.get_json(silent=True)
             if isinstance(body0, dict):
                 token = body0.get('userToken') or ''
