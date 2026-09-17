@@ -407,6 +407,14 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
         template_id = cfg_template('mic')
         if not template_id:
             return False
+        # 兜底静默（09-18）：WS 精确路径（notify_monitored_mic）最近 600s 内
+        # 推过本房间则跳过，防两条连麦推送路径对同一场连麦重复轰炸
+        try:
+            for k, t in _NOTIFY_MONITORED_MIC_TS.items():
+                if k.endswith('_' + str(live_id)) and time.time() - t < 600:
+                    return False
+        except Exception:
+            pass
         now = datetime.now()
         sent = 0
         for u in cfg['users']:

@@ -1482,7 +1482,18 @@ class WebDouyinLiveFetcher:
                     if room_label and (room_label.startswith(display) or display.startswith(room_label)):
                         continue
                     hit.add((m_uid, display))
+            # 粘性去抖（09-18）：载体名单会抖动（快照轮换/成员事件变体），
+            # uid 连续 3 次缺失才视为下麦，防同一场连麦被反复重复推送
             active = self._linkmic_active
+            misses = getattr(self, '_linkmic_miss', {})
+            for item in list(active):
+                if item in hit:
+                    misses.pop(item, None)
+                else:
+                    misses[item] = misses.get(item, 0) + 1
+                    if misses[item] >= 3:
+                        active.discard(item)
+                        misses.pop(item, None)
             for m_uid, display in sorted(hit - active):
                 self.log.info(f"[连麦] {display}({m_uid}) 在 {room_label} 连麦中")
                 try:
@@ -1493,7 +1504,9 @@ class WebDouyinLiveFetcher:
                     notify_monitored_mic(m_uid, self.live_id, room_label)
                 except Exception:
                     pass
-            self._linkmic_active = hit
+                active.add((m_uid, display))
+            self._linkmic_miss = misses
+            self._linkmic_active = active
         except Exception as e:
             self.log.debug(f"[连麦检测] 异常: {e}")
 
