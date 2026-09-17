@@ -519,7 +519,8 @@ class DouyinLiveWebFetcher:
                 # 裸请求走独立 session：主 session 挂着旧 ttwid 等历史 Cookie，
                 # 混入 enter 请求反而触发风控（blive-monitor 方案=纯净 ttwid）
                 try:
-                    resp = requests.get(url, headers=headers, timeout=(3, 5), proxies=_ENTER_PROXIES)
+                    # 2026-09-17 用户指令：enter 开播检测改直连（不走 N1 家宽 socks）
+                    resp = requests.get(url, headers=headers, timeout=(3, 5))
                 except requests.exceptions.RequestException:
                     resp = requests.get(url, headers=headers, timeout=(3, 5))
                 if not resp.text:
@@ -1197,6 +1198,19 @@ class DouyinLiveWebFetcher:
                     http_proxy_host=proxy_host,
                     http_proxy_port=proxy_port,
                     proxy_type=proxy_type
+                )
+            elif (str(getattr(self, 'live_id', '')) in config.HOME_COOKIE_LIVE_IDS
+                  and not __import__('os').path.exists(
+                      __import__('os').path.join(__import__('os').path.dirname(
+                          __import__('os').path.dirname(__import__('os').path.abspath(__file__))),
+                          'data', 'home_ws_direct.flag'))):
+                # 首页账号 WS 走 N1 家宽出口：机房 IP 直连会被掐礼物流
+                # （弹幕/点赞正常、礼物归零）。急停：touch data/home_ws_direct.flag
+                self.log.info('WebSocket 走 N1 家宽代理: socks5://172.20.0.1:7891')
+                self.ws.run_forever(
+                    http_proxy_host='172.20.0.1',
+                    http_proxy_port=7891,
+                    proxy_type='socks5'
                 )
             else:
                 self.ws.run_forever()

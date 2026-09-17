@@ -270,15 +270,22 @@ def init_mp_admin_api(data_service=None):
     @bp.route('/gift-collect', methods=['GET'])
     def gift_collect_status():
         """礼物采集总开关状态（作用范围：除首页账号外所有直播间）。"""
-        from services.gift_collect import enabled as _gc_enabled
-        return ok({'enabled': _gc_enabled()})
+        from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
+        return ok({'enabled': _gc_enabled(), 'home_enabled': _gc_home_enabled()})
 
     @bp.route('/gift-collect', methods=['POST'])
     def gift_collect_set():
         from services.gift_collect import enabled as _gc_enabled, set_enabled as _gc_set
         data = request.get_json(silent=True) or {}
-        enabled = _gc_set(bool(data.get('enabled', True)))
-        return ok({'enabled': enabled})
+        result = {}
+        if 'enabled' in data:
+            result['enabled'] = _gc_set(bool(data.get('enabled')))
+        if 'home_enabled' in data:
+            from services.gift_collect import set_home_enabled as _gc_home_set
+            result['home_enabled'] = _gc_home_set(bool(data.get('home_enabled')))
+        if not result:
+            result['enabled'] = _gc_set(bool(data.get('enabled', True)))
+        return ok(result)
 
     @bp.route('/push-logs/<int:ts>', methods=['DELETE'])
     def delete_push_log(ts):

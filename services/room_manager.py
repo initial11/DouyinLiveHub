@@ -495,7 +495,16 @@ class MonitoredRoom:
                     self.manager.data_service.update_live_room_status(
                         self.live_id, 'offline', '检测到开播，准备连接...'
                     )
-                    self._notify_subscribers('live', '主播开播了，快来看看')
+                    # 防重复开播推送：已有进行中场次（如重连耗尽后轮询重检命中
+                    # 同一场）只连不推（2026-09-17 隧道断致重复推送事故）
+                    try:
+                        _open_sess = self.manager.data_service.get_current_live_session(self.live_id)
+                    except Exception:
+                        _open_sess = None
+                    if _open_sess is not None:
+                        logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
+                    else:
+                        self._notify_subscribers('live', '主播开播了，快来看看')
                     return True
 
                 # 2) 直播间页面权威检测（低频兜底）：页面 status_str 跨场次权威
@@ -526,7 +535,16 @@ class MonitoredRoom:
                         self.manager.data_service.update_live_room_status(
                             self.live_id, 'offline', '检测到开播，准备连接...'
                         )
-                        self._notify_subscribers('live', '主播开播了，快来看看')
+                        # 防重复开播推送：已有进行中场次（如重连耗尽后轮询重检命中
+                        # 同一场）只连不推（2026-09-17 隧道断致重复推送事故）
+                        try:
+                            _open_sess = self.manager.data_service.get_current_live_session(self.live_id)
+                        except Exception:
+                            _open_sess = None
+                        if _open_sess is not None:
+                            logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
+                        else:
+                            self._notify_subscribers('live', '主播开播了，快来看看')
                         return True
 
                 # enter 权威检测（每周期）：reflow/页面都说未开播后，用 enter
@@ -556,7 +574,16 @@ class MonitoredRoom:
                         self.manager.data_service.update_live_room_status(
                             self.live_id, 'offline', '检测到开播，准备连接...'
                         )
-                        self._notify_subscribers('live', '主播开播了，快来看看')
+                        # 防重复开播推送：已有进行中场次（如重连耗尽后轮询重检命中
+                        # 同一场）只连不推（2026-09-17 隧道断致重复推送事故）
+                        try:
+                            _open_sess = self.manager.data_service.get_current_live_session(self.live_id)
+                        except Exception:
+                            _open_sess = None
+                        if _open_sess is not None:
+                            logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
+                        else:
+                            self._notify_subscribers('live', '主播开播了，快来看看')
                         return True
                     elif is_live is False:
                         # 双权威源一致确认未开播：跳过后续，直接进入下一轮询

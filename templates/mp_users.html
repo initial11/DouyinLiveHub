@@ -263,7 +263,7 @@
                         <div class="font-bold text-gray-900">礼物采集（除首页账号）</div>
                         <div class="text-sm" :class="giftCollect ? 'text-green-600' : 'text-red-500'"
                              v-text="giftCollect ? '采集中' : '已停止采集'"></div>
-                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「该账号已关闭礼物采集」。首页账号不受影响。</div>
+                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「该账号已关闭礼物采集」。首页三账号由下方独立开关控制。</div>
                     </div>
                     <label class="inline-flex items-center cursor-pointer">
                         <input type="checkbox" :checked="giftCollect" @change="toggleGiftCollect($event.target.checked)" class="sr-only">
@@ -271,6 +271,26 @@
                               :class="giftCollect ? 'bg-green-500' : 'bg-gray-300'">
                             <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
                                   :style="giftCollect ? 'transform:translateX(24px)' : ''"></span>
+                        </span>
+                    </label>
+                </div>
+            </div>
+            <!-- 礼物采集独立开关（首页三账号） -->
+            <div class="px-6 pb-5">
+                <div class="border rounded-xl p-4 flex items-center justify-between gap-3"
+                     :class="giftCollectHome ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'">
+                    <div>
+                        <div class="font-bold text-gray-900">礼物采集（首页三账号）</div>
+                        <div class="text-sm" :class="giftCollectHome ? 'text-green-600' : 'text-red-500'"
+                             v-text="giftCollectHome ? '采集中' : '已停止采集'"></div>
+                        <div class="text-xs text-gray-400 mt-0.5">独立控制首页三账号的礼物采集，与上方总开关互不影响。</div>
+                    </div>
+                    <label class="inline-flex items-center cursor-pointer">
+                        <input type="checkbox" :checked="giftCollectHome" @change="toggleGiftCollectHome($event.target.checked)" class="sr-only">
+                        <span class="relative inline-block w-12 h-6 rounded-full transition-colors"
+                              :class="giftCollectHome ? 'bg-green-500' : 'bg-gray-300'">
+                            <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
+                                  :style="giftCollectHome ? 'transform:translateX(24px)' : ''"></span>
                         </span>
                     </label>
                 </div>
@@ -589,6 +609,7 @@
             streamerFilter: '',
             flags: {},
             giftCollect: true,
+            giftCollectHome: true,
             behavior: { users: [], rooms: [], events: [], event_names: {} },
             behaviorUserInput: { id: '', name: '' },
             behaviorLookup: { kw: '', list: [] },
@@ -664,7 +685,7 @@
             switchTab(t) {
                 this.tab = t;
                 if (t === 'logs') this.loadLogs(); else this.loadAll();
-                if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); }
+                if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); this.loadGiftCollectHome(); }
                 if (t === 'behavior') this.loadBehavior();
             },
             async clearPushLogs() {
@@ -836,6 +857,27 @@
                     this.giftCollect = d.enabled;
                 } catch (e) {
                     this.giftCollect = prev;
+                    alert('保存失败: ' + e.message);
+                }
+            },
+            async loadGiftCollectHome() {
+                try {
+                    const d = await this.api('/api/mp-admin/gift-collect');
+                    this.giftCollectHome = d.home_enabled !== false;
+                } catch (e) {}
+            },
+            async toggleGiftCollectHome(enabled) {
+                const prev = this.giftCollectHome;
+                this.giftCollectHome = enabled;
+                try {
+                    const d = await this.api('/api/mp-admin/gift-collect', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ home_enabled: enabled })
+                    });
+                    this.giftCollectHome = d.home_enabled;
+                } catch (e) {
+                    this.giftCollectHome = prev;
                     alert('保存失败: ' + e.message);
                 }
             },

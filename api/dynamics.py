@@ -62,6 +62,31 @@ def _now():
     return time.time()
 
 
+def _review_text(s):
+    """审核模式：动态页不下发帖子文字（data/review_mode.flag 存在时置空）。"""
+    try:
+        import os as _os
+        if _os.path.exists(_os.path.join(_os.path.dirname(_os.path.dirname(
+                _os.path.abspath(__file__))), 'data', 'review_mode.flag')):
+            return ''
+    except Exception:
+        pass
+    return s
+
+
+def strip_review_items(items):
+    """审核模式：批量置空帖子文字（供接口层在缓存返回后调用，令开关即时生效）。"""
+    try:
+        import os as _os
+        if _os.path.exists(_os.path.join(_os.path.dirname(_os.path.dirname(
+                _os.path.abspath(__file__))), 'data', 'review_mode.flag')):
+            for it in (items or []):
+                it['text'] = ''
+    except Exception:
+        pass
+    return items
+
+
 def _load_config():
     try:
         with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
@@ -230,7 +255,7 @@ def fetch_weibo_user(uid, display_name='', cookie=''):
                 'avatar': avatar,
                 'ts': ts or 0,
                 'time': datetime.fromtimestamp(ts).strftime('%m-%d %H:%M') if ts else '',
-                'text': text,
+                'text': _review_text(text),
                 'images': pics,
                 'url': ('https://weibo.com/' + str(user.get('id') or uid) + '/' + str(mb.get('mblogid')))
                        if mb.get('mblogid') else ('https://weibo.com/u/' + str(uid)),
@@ -386,7 +411,7 @@ def fetch_douyin_posts(live_id, display_name, avatar, cache):
                 'avatar': avatar or ((aw.get('author') or {}).get('avatar_thumb', {}) or {}).get('url_list', [''])[0],
                 'ts': int(create_time or 0),
                 'time': _parse_hhmm_seconds(create_time),
-                'text': (aw.get('desc') or '').strip(),
+                'text': _review_text((aw.get('desc') or '').strip()),
                 'images': images,
                 'url': aw.get('share_url') or '',
             })
@@ -630,7 +655,7 @@ def init_dynamics_api(data_service, room_manager=None):
                     latest_ts = max(latest_ts or 0, ts)
                 account_states.append({'id': uid, 'name': name or uid, 'error': err or ''})
             merged.sort(key=lambda x: x.get('ts') or 0, reverse=True)
-            return _ok({'platform': 'weibo', 'list': merged[:limit], 'configured': True,
+            return _ok({'platform': 'weibo', 'list': strip_review_items(merged[:limit]), 'configured': True,
                         'updated_at': latest_ts, 'accounts': account_states, 'hint': ''})
 
         if platform == 'douyin':
@@ -650,7 +675,7 @@ def init_dynamics_api(data_service, room_manager=None):
                     latest_ts = max(latest_ts or 0, ts)
                 account_states.append({'id': t['live_id'], 'name': t['name'], 'error': err or ''})
             merged.sort(key=lambda x: x.get('ts') or 0, reverse=True)
-            return _ok({'platform': 'douyin', 'list': merged[:limit], 'configured': True,
+            return _ok({'platform': 'douyin', 'list': strip_review_items(merged[:limit]), 'configured': True,
                         'updated_at': latest_ts, 'accounts': account_states, 'hint': ''})
 
         return _fail(1, 'platform 仅支持 weibo / douyin')

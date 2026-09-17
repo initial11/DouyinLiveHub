@@ -419,7 +419,7 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
             }
             for openid in get_watch_subscribers('mic'):
                 remain = max(0, get_credit_count(openid) - 1)
-                data['thing10'] = {'value': f'剩余{remain}次'[:20]}
+                data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
                 try:
                     if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
                                                etype='mic', streamer=display, source='behavior'):
@@ -477,7 +477,7 @@ def notify_monitored_mic(uid, live_id, room_name):
         }
         for openid in get_watch_subscribers('mic'):
             remain = max(0, get_credit_count(openid) - 1)
-            data['thing10'] = {'value': f'剩余{remain}次'[:20]}
+            data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
             try:
                 if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
                                            etype='mic', streamer=display, source='behavior'):

@@ -23,6 +23,7 @@ _SCREEN_CHAT_LOCK = threading.Lock()
 from utils.logger import get_logger
 from crawler.fetcher import _load_room_id_cache
 from services.gift_collect import enabled as gift_collect_enabled
+from services.gift_collect import home_enabled as gift_collect_home_enabled
 import config
 
 
@@ -464,7 +465,11 @@ class WebDouyinLiveFetcher:
         # 任何礼物消息到达都证明 Cookie 工作正常（在去重前记录）
         self.last_gift_time = time.time()
         # 礼物采集总开关：关闭时除首页账号外不采集——不入库/不更新贡献/不计行为/不推送
-        if str(self.live_id) not in config.HOME_COOKIE_LIVE_IDS and not gift_collect_enabled():
+        if str(self.live_id) in config.HOME_COOKIE_LIVE_IDS:
+            # 首页三账号：独立开关 gift_collect_home（2026-09-17）
+            if not gift_collect_home_enabled():
+                return
+        elif not gift_collect_enabled():
             return
         # 获取data_service
         data_service = self.monitored_room.manager.data_service

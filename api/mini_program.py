@@ -49,7 +49,6 @@ WX_SECRET = os.environ.get('WX_SECRET', 'e0d5516ab07eeb63d1f283b144f727ce')
 TEMPLATE_IDS = {
     'live': '0hjjBnJTYGEMy9L-aCNjD9kUSqZy0Ne1fZwNpzl2x8Y',   # 开播
     'mic':  '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 连麦
-    'face': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 人脸
     'chat': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 弹幕
     'gift': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 礼物
     'task': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 工作任务通知（测试推送用）
@@ -57,7 +56,7 @@ TEMPLATE_IDS = {
 }
 
 TYPE_NAMES = {
-    'live': '开播', 'mic': '连麦', 'face': '人脸',
+    'live': '开播', 'mic': '连麦',
     'chat': '弹幕', 'gift': '礼物', 'work': '作品',
 }
 
@@ -840,11 +839,123 @@ def build_session_report(data_service, session_obj, room):
 
 
 # ---------------------------------------------------------------------------
+# 接口鉴权（2026-09-17）：业务 token + X-Sign + X-Timestamp
+# openid 不再对外输出：一律由 token 服务端反查，客户端上送的 openid 字段强制覆盖。
+# 签名 = md5(MP_SIGN_SALT + token + ts)；/get_openid 登录接口 token 段为空串；
+# ts 秒级 ±300s。旧版客户端过渡：无签名头放行原逻辑，mp_auth_strict.flag 后收紧。
+# ---------------------------------------------------------------------------
+MP_SIGN_SALT = os.environ.get('MP_SIGN_SALT', 'zmxzs2026signv1')
+MP_TS_WINDOW = 300
+_TOKEN_INDEX = {}
+_TOKEN_INDEX_TS = [0.0]
+_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+
+
+def _mp_sign_expected(token, ts):
+    return hashlib.md5((MP_SIGN_SALT + str(token) + str(ts)).encode('utf-8')).hexdigest()
+
+
+def _openid_by_token(token):
+    """token -> openid（内存索引，60s TTL 重建；新签发 token 由登录端点直写）。"""
+    now = time.time()
+    if token in _TOKEN_INDEX and now - _TOKEN_INDEX_TS[0] <= 60:
+        return _TOKEN_INDEX.get(token)
+    idx = {}
+    try:
+        for oid, rec in (_load_store() or {}).items():
+            t = (rec or {}).get('user_token') or ''
+            if t:
+                idx[t] = oid
+    except Exception as e:
+        logger.warning(f'token 索引构建失败: {e}')
+    _TOKEN_INDEX.clear()
+    _TOKEN_INDEX.update(idx)
+    _TOKEN_INDEX_TS[0] = now
+    return _TOKEN_INDEX.get(token)
+
+
+# ---------------------------------------------------------------------------
 # Blueprint
 # ---------------------------------------------------------------------------
 
 def init_mini_program_api(data_service, room_manager):
     bp = Blueprint('mini_program', __name__, url_prefix='/api')
+
+    @bp.before_request
+    def _mp_auth_gate():
+        try:
+            if os.path.exists(os.path.join(_DATA_DIR, 'mp_auth_off.flag')):
+                return None
+        except Exception:
+            pass
+        if request.method == 'OPTIONS':
+            return None
+        path = request.path or ''
+        if path == '/api/ping':
+            return None  # 存活探针，无敏感数据
+        ts = request.headers.get('X-Timestamp') or ''
+        sign = request.headers.get('X-Sign') or ''
+        if not ts or not sign:
+            # 旧版客户端过渡通道：维持原有放行逻辑；strict 旗标出现后一律 401
+            try:
+                if os.path.exists(os.path.join(_DATA_DIR, 'mp_auth_strict.flag')):
+                    return jsonify({'code': 401, 'msg': '请更新小程序版本'}), 401
+            except Exception:
+                pass
+            return None
+        try:
+            ts_i = int(ts)
+        except Exception:
+            return jsonify({'code': 401, 'msg': '时间戳非法'}), 401
+        if abs(time.time() - ts_i) > MP_TS_WINDOW:
+            return jsonify({'code': 401, 'msg': '请求已过期，请重试'}), 401
+        if path == '/api/get_openid':
+            if sign != _mp_sign_expected('', ts):
+                return jsonify({'code': 401, 'msg': '签名校验失败'}), 401
+            return None
+        token = request.headers.get('X-Token') or ''
+        if not token:
+            body0 = request.get_json(silent=True)
+            if isinstance(body0, dict):
+                token = body0.get('userToken') or ''
+        if not token:
+            # 此处不能碰 request.args（会缓存查询串），手动解析原文
+            from urllib.parse import parse_qsl
+            for k, v in parse_qsl(request.environ.get('QUERY_STRING', '')):
+                if k == 'userToken':
+                    token = v
+                    break
+        if not token or sign != _mp_sign_expected(token, ts):
+            return jsonify({'code': 401, 'msg': '签名校验失败，请重新打开小程序'}), 401
+        openid = _openid_by_token(token)
+        if not openid:
+            return jsonify({'code': 401, 'msg': '登录态失效，请重新打开小程序'}), 401
+        # openid 服务端定版：body / query 一律覆盖为 token 对应的真实 openid
+        body = request.get_json(silent=True)
+        if isinstance(body, dict):
+            body['openid'] = openid
+            body['userToken'] = token
+        from urllib.parse import parse_qsl, urlencode
+        pairs = parse_qsl(request.environ.get('QUERY_STRING', ''), keep_blank_values=True)
+        pairs = [(k, openid if k == 'openid' else v) for k, v in pairs]
+        if not any(k == 'openid' for k, _v in pairs):
+            pairs.append(('openid', openid))
+        # app 级 before_request 提前读过 query_string/args（werkzeug 按版本
+        # 不同会冻结在实例缓存里），这里在真实 request 对象上把三处缓存
+        # 全部注入为改写后值，handler 无论走哪种读取路径都拿到真实 openid
+        try:
+            real = request._get_current_object()
+        except Exception:
+            real = request
+        qs = urlencode(pairs)
+        real.environ['QUERY_STRING'] = qs
+        try:
+            from werkzeug.datastructures import ImmutableMultiDict
+            real.__dict__['query_string'] = qs
+            real.__dict__['args'] = ImmutableMultiDict(pairs)
+        except Exception:
+            pass
+        return None
 
     @bp.route('/ping', methods=['GET'])
     def ping():
@@ -891,7 +1002,12 @@ def init_mini_program_api(data_service, room_manager):
                         _save_store(store)
             except Exception as e:
                 logger.warning(f"昵称登记失败 openid={openid}: {e}")
-        return ok({'openid': openid, 'userToken': user_token, 'expiresAt': expires_at})
+        _TOKEN_INDEX[user_token] = openid
+        # openid 不再对外下发；旧版客户端（无签名头）过渡期保留，新版只给 token
+        resp = {'userToken': user_token, 'expiresAt': expires_at}
+        if not request.headers.get('X-Sign'):
+            resp['openid'] = openid
+        return ok(resp)
 
     @bp.route('/bootstrap', methods=['GET'])
     def bootstrap():
@@ -957,9 +1073,6 @@ def init_mini_program_api(data_service, room_manager):
             _t = _check_token(openid, body)
             if _t:
                 return fail(1, _t)
-            # 限流：点击一次后强制等待 1s；全局每分钟 30 次封顶防集中点击
-            if not _authorize_allow(openid):
-                return fail(1, '操作过于频繁，请稍后再试')
             platform_result = body.get('platformResult') or body.get('result') or 'reject'
             return ok(authorize_subscription(openid, platform_result))
         except Exception as e:
@@ -1053,8 +1166,10 @@ def init_mini_program_api(data_service, room_manager):
                 })
             # 礼物采集开关：直播中实时数据入口文案需要（关闭且非首页账号时为 true）
             try:
-                from services.gift_collect import enabled as _gc_enabled
-                gc_off = bool(live_id) and (not _gc_enabled()) and (live_id not in HOME_STREAMER_IDS)
+                from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
+                # 各房间按自己的开关：首页三账号看独立开关，其它房间看总开关
+                _off = (not _gc_home_enabled()) if live_id in HOME_STREAMER_IDS else (not _gc_enabled())
+                gc_off = bool(live_id) and _off
             except Exception:
                 gc_off = False
             return ok({'list': items, 'total': len(sessions), 'has_more': (offset + 50) < len(sessions), 'gift_collect_off': gc_off})
@@ -1093,8 +1208,9 @@ def init_mini_program_api(data_service, room_manager):
             report = build_session_report(data_service, session_obj, room)
             # 礼物采集开关：关闭且非首页账号时，贡献榜空态提示改「后端采集账号异常」
             try:
-                from services.gift_collect import enabled as _gc_enabled
-                report['gift_collect_off'] = (not _gc_enabled()) and (session_obj.live_id not in HOME_STREAMER_IDS)
+                from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
+                # 各房间按自己的开关：首页三账号看独立开关，其它房间看总开关
+                report['gift_collect_off'] = (not _gc_home_enabled()) if session_obj.live_id in HOME_STREAMER_IDS else (not _gc_enabled())
             except Exception:
                 report['gift_collect_off'] = False
             return ok(report)
@@ -1201,7 +1317,7 @@ def init_mini_program_api(data_service, room_manager):
             # 各类型推送记录的卡片文案（此前不分类型一律写"开播提醒已推送"）
             type_desc = {
                 'live': '开播提醒已推送', 'mic': '连麦提醒已推送',
-                'face': '人脸提醒已推送', 'chat': '弹幕提醒已推送',
+                'chat': '弹幕提醒已推送',
                 'gift': '礼物提醒已推送', 'work': '发布作品提醒已推送',
                 'task': '任务通知已发送',
             }
@@ -1252,7 +1368,7 @@ def init_mini_program_api(data_service, room_manager):
                 rec['updated_at'] = int(time.time())
                 store[openid] = rec
                 _save_store(store)
-            return ok({'openid': openid, 'type': t, 'enabled': enabled, 'types': rec['types']})
+            return ok({'type': t, 'enabled': enabled, 'types': rec['types']})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/toggle 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
@@ -1277,7 +1393,7 @@ def init_mini_program_api(data_service, room_manager):
                     rec['updated_at'] = int(time.time())
                     store[openid] = rec
                     _save_store(store)
-            return ok({'openid': openid, 'credit_count': 0, 'reset': True})
+            return ok({'credit_count': 0, 'reset': True})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/reset-quota 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
@@ -1344,7 +1460,7 @@ def init_mini_program_api(data_service, room_manager):
                 rec['updated_at'] = int(time.time())
                 store[openid] = rec
                 _save_store(store)
-            return ok({'openid': openid, 'streamer_id': streamer_id, 'subscribed': subscribed, 'subscribed_ids': ids})
+            return ok({'streamer_id': streamer_id, 'subscribed': subscribed, 'subscribed_ids': ids})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/streamer 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
@@ -1377,7 +1493,7 @@ def init_mini_program_api(data_service, room_manager):
                 rec['updated_at'] = int(time.time())
                 store[openid] = rec
                 _save_store(store)
-            return ok({'openid': openid, 'unlocked': True})
+            return ok({'unlocked': True})
         except Exception as e:
             logger.error(f"/api/mini-program/tool/unlock 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')

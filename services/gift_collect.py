@@ -33,3 +33,25 @@ def set_enabled(v):
         mp_mysql_store.flags_save(flags)
     _cache[0], _cache[1] = bool(v), time.time()
     return bool(v)
+
+
+_home_cache = [True, 0.0]  # 首页三账号独立开关（gift_collect_home）
+
+
+def home_enabled():
+    now = time.time()
+    if _home_cache[1] and now - _home_cache[1] < _TTL:
+        return _home_cache[0]
+    with _LOCK:
+        val = bool(mp_mysql_store.flags_all().get('gift_collect_home', True))
+    _home_cache[0], _home_cache[1] = val, now
+    return val
+
+
+def set_home_enabled(v):
+    with _LOCK:
+        flags = mp_mysql_store.flags_all()
+        flags['gift_collect_home'] = bool(v)
+        mp_mysql_store.flags_save(flags)
+    _home_cache[0], _home_cache[1] = bool(v), time.time()
+    return bool(v)
