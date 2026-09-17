@@ -906,6 +906,45 @@ def _mp_sign_check(token, ts, sign, headers):
     return None
 
 
+def _decrypt_request_body(request, ts, headers):
+    """解密前端加密的 POST body（X-Body-Encoding: rc4-hex 的 {"d":hex} 包装）。
+    解出明文 JSON 后替换 wsgi 输入流，handler 的 get_json 即读到明文。
+    必须在任何 get_json 之前调用（新前端请求在网关里此处才首次触碰 body）。"""
+    if headers.get('X-Body-Encoding') != 'rc4-hex':
+        return None
+    import io as _io
+    try:
+        raw_body = request.get_data() or b''
+        wrapper = json.loads(raw_body.decode('utf-8'))
+        if not (isinstance(wrapper, dict) and wrapper.get('d')):
+            return None
+        key = hashlib.md5((MP_SIGN_SALT + 'body' + str(ts) + (headers.get('X-Nonce') or '')).encode('utf-8')).digest()
+        raw = bytes.fromhex(str(wrapper.get('d')))
+        s = list(range(256))
+        j = 0
+        for i in range(256):
+            j = (j + s[i] + key[i % len(key)]) % 256
+            s[i], s[j] = s[j], s[i]
+        i = j = 0
+        out = bytearray()
+        for byte in raw:
+            i = (i + 1) % 256
+            j = (j + s[i]) % 256
+            s[i], s[j] = s[j], s[i]
+            out.append(byte ^ s[(s[i] + s[j]) % 256])
+        plain = bytes(out).decode('utf-8')
+        json.loads(plain)  # 校验明文合法
+        # flask 3.x：get_data 缓存在 _cached_data、get_json 缓存在 _cached_json，
+        # 直接覆盖为明文并强制重新解析（此前 get_json 缓存的是加密包装体）
+        real_req = request._get_current_object()
+        real_req._cached_data = plain.encode('utf-8')
+        real_req._cached_json = (Ellipsis, Ellipsis)
+        return None
+    except Exception as e:
+        logger.warning(f'请求体解密失败 path={request.path}: {e}')
+        return '请求体解密失败'
+
+
 # ---------------------------------------------------------------------------
 # Blueprint
 # ---------------------------------------------------------------------------
@@ -940,11 +979,15 @@ def init_mini_program_api(data_service, room_manager):
         except Exception:
             return jsonify({'code': 401, 'msg': '时间戳非法'}), 401
         if abs(time.time() - ts_i) > MP_TS_WINDOW:
+            logger.warning(f'鉴权拒绝 path={path} reason=时间戳过期 ts={ts}')
             return jsonify({'code': 401, 'msg': '请求已过期，请重试'}), 401
         if path == '/api/get_openid':
             _err = _mp_sign_check('', ts, sign, request.headers)
             if _err:
                 return jsonify({'code': 401, 'msg': _err}), 401
+            _derr = _decrypt_request_body(request, ts, request.headers)
+            if _derr:
+                return jsonify({'code': 401, 'msg': _derr}), 401
             return None
         token = request.headers.get('X-Token') or ''
         if not token:
@@ -964,12 +1007,18 @@ def init_mini_program_api(data_service, room_manager):
                     token = v
                     break
         if not token:
+            logger.warning(f'鉴权拒绝 path={path} reason=无token')
             return jsonify({'code': 401, 'msg': '签名校验失败，请重新打开小程序'}), 401
         _err = _mp_sign_check(token, ts, sign, request.headers)
         if _err:
+            logger.warning(f'鉴权拒绝 path={path} reason={_err} token_tail=...{(token or "")[-8:]}')
             return jsonify({'code': 401, 'msg': _err}), 401
+        _derr = _decrypt_request_body(request, ts, request.headers)
+        if _derr:
+            return jsonify({'code': 401, 'msg': _derr}), 401
         openid = _openid_by_token(token)
         if not openid:
+            logger.warning(f'鉴权拒绝 path={path} reason=token无效(登录态) token_tail=...{token[-8:]}')
             return jsonify({'code': 401, 'msg': '登录态失效，请重新打开小程序'}), 401
         # openid 服务端定版：body / query 一律覆盖为 token 对应的真实 openid
         body = request.get_json(silent=True)
