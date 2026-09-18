@@ -86,6 +86,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                     'id': room.live_id,
                     'live_id': room.live_id,
                     'anchor_name': room.anchor_name,
+                    'avatar_url': room.avatar_url,
                     'status': room.status,  # 监控状态: monitoring/stopped/offline/error
                     'error_message': room.error_message,
                     'live_status': live_status,  # 直播状态: live/offline
@@ -211,6 +212,7 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                 'room': {
                     'live_id': room.live_id,
                     'anchor_name': room.anchor_name,
+                    'avatar_url': room.avatar_url,
                     'anchor_id': room.anchor_id,
                     'status': room.status,
                     'monitor_type': room.monitor_type,
