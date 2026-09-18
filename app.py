@@ -245,12 +245,6 @@ def mp_users_page():
     return render_template('mp_users.html', admin_prefix=ADMIN_URL_PREFIX)
 
 
-@app.route('/')
-def root_guard():
-    """根路径不暴露管理面板：返回 404。"""
-    return jsonify({'error': 'not found'}), 404
-
-
 @app.route('/api/proxy', methods=['GET'])
 def get_proxy_config():
     """获取代理配置"""
@@ -500,10 +494,6 @@ def initialize():
     if request.endpoint == 'healthz':
         return None
 
-    # 根路径在任何鉴权判断之前直接 404：不泄露「这里有个后台」的信号
-    if request.path == '/':
-        return jsonify({'error': 'not found'}), 404
-
     initialize_once_async()
 
     if not config.AUTH_REQUIRED or is_authenticated():
@@ -518,7 +508,7 @@ def initialize():
 
     # 微信小程序公开接口（自带签名，无需 web 登录）
     if request.path.startswith('/api/mini-program/') or request.path.startswith('/api/fansclub/') or request.path in (
-        '/api/ping', '/api/get_openid', '/api/bootstrap',
+        '/', '/api/ping', '/api/get_openid', '/api/bootstrap',
         '/api/status', '/api/history',
     ):
         return None
@@ -527,6 +517,15 @@ def initialize():
         return jsonify({'error': '未登录'}), 401
 
     return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
+
+
+@app.route('/')
+def landing_page():
+    """API 域名根路径：产品介绍页（static/index.html）。"""
+    import os
+    from flask import send_file
+    return send_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'index.html'),
+                     mimetype='text/html')
 
 
 @socketio.on('shutdown')
