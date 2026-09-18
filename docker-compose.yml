@@ -92,10 +92,10 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
-      # 1.6G 小内存机器防 OOM：压低 MySQL 常驻内存（省约 250M）
       - --performance-schema=OFF
-      - --innodb-buffer-pool-size=64M
-      - --innodb-log-file-size=32M
+      # 09-18 调优：64M 缓冲池致贡献榜查询 30-90s/写卡顿，动态调 512M 后显著缓解
+      - --innodb-buffer-pool-size=512M
+      - --innodb-redo-log-capacity=512M
       - --max-connections=40
       - --table-open-cache=200
       - --skip-name-resolve
