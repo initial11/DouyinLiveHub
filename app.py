@@ -146,9 +146,15 @@ def get_safe_next(default=None):
     return next_url
 
 
+LOGIN_PAGE_KEY = os.getenv('LOGIN_PAGE_KEY', 'zm9x4k7q2v')
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    """登录页。账号密码来自环境变量 AUTH_USERNAME/AUTH_PASSWORD。"""
+    """登录页。账号密码来自环境变量 AUTH_USERNAME/AUTH_PASSWORD。
+    GET 需带 ?k=<LOGIN_PAGE_KEY> 暗门钥匙，否则 404 不暴露后台；POST 提交不受限。"""
+    if request.method == 'GET' and request.args.get('k') != LOGIN_PAGE_KEY:
+        return jsonify({'error': 'not found'}), 404
     if not config.AUTH_REQUIRED:
         return redirect(url_for('index'))
 
