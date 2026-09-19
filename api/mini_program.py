@@ -1111,7 +1111,7 @@ def init_mini_program_api(data_service, room_manager):
             'featureFlags': flags,
             'templates': {
                 'liveStart': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/index/index'},
-                'workUpdate': {'id': TEMPLATE_IDS.get('work', ''), 'page': 'pages/dynamic/dynamic'},
+                'workUpdate': {'id': TEMPLATE_IDS.get('work', ''), 'page': 'pages/index/index'},
                 'task': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/help/help'},
             },
         })
