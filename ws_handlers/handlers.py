@@ -1314,6 +1314,37 @@ class WebDouyinLiveFetcher:
                 fc_start = None
 
             detected_at = getattr(self.monitored_room, 'detected_live_at', None)
+            # 开播时间回填 v2（09-21）：内存值在容器重启后会丢失/被重置为重启
+            # 时刻，改查数据库最近一次 detected 命中（6h 内、其后无 not_live
+            # 反证），与内存值取更早者=真实开播时刻
+            try:
+                import datetime as _dt
+                from models.database import SystemEvent as _SE
+                _now = _dt.datetime.now()
+                _from = _now - _dt.timedelta(hours=6)
+                _sess = data_service.get_session()
+                try:
+                    _last_not = (_sess.query(_SE)
+                                   .filter(_SE.live_id == self.live_id,
+                                           _SE.event_type == 'not_live',
+                                           _SE.created_at >= _from)
+                                   .order_by(_SE.created_at.desc()).first())
+                    _db_hit = (_sess.query(_SE)
+                                  .filter(_SE.live_id == self.live_id,
+                                          _SE.event_type == 'detected',
+                                          _SE.created_at >= _from,
+                                          _SE.created_at <= _now)
+                                  .order_by(_SE.created_at.desc()).first())
+                    if _last_not and _db_hit and _db_hit.created_at <= _last_not.created_at:
+                        _db_hit = None  # 命中之后已有未开播反证，作废
+                finally:
+                    _sess.close()
+                if _db_hit:
+                    _cands = [t for t in (detected_at, _db_hit.created_at) if t]
+                    if _cands:
+                        detected_at = min(_cands)
+            except Exception:
+                pass
             new_session = data_service.create_live_session(
                 self.live_id,
                 anchor_name=self.anchor_name,
