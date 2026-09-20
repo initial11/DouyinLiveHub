@@ -24,7 +24,7 @@ import uuid
 from datetime import timedelta, datetime
 
 import requests
-from flask import Blueprint, request, jsonify, make_response, session
+from flask import Blueprint, request, jsonify, make_response, session, g
 from sqlalchemy import func, and_
 
 from models.database import (
@@ -1636,6 +1636,32 @@ def init_mini_program_api(data_service, room_manager):
         except Exception:
             pass
         return fail(1, '无法解析，请粘贴含 sec_uid 的主页链接')
+
+    # 灯牌查询逐笔日志（09-20）：resolve/check 每笔记录参数、状态、耗时、响应摘要
+    @bp.before_request
+    def _fc_log_start():
+        if request.path.startswith('/fansclub/'):
+            g._fc_t0 = time.time()
+
+    @bp.after_request
+    def _fc_log_resp(resp):
+        try:
+            t0 = g.get('_fc_t0')
+            if t0 is not None:
+                ms = int((time.time() - t0) * 1000)
+                q = (request.args.get('q') or '')[:40]
+                usec = (request.args.get('user_sec_uid') or '')[-12:]
+                anchor = (request.args.get('anchor_sec_uid') or request.args.get('live_id') or '')[:24]
+                snippet = ''
+                try:
+                    snippet = resp.get_data()[:160].decode('utf-8', errors='replace')
+                except Exception:
+                    pass
+                logger.info(f'[灯牌查询] {request.path} q={q!r} user尾={usec} anchor={anchor} '
+                            f'HTTP={resp.status_code} 耗时{ms}ms resp={snippet}')
+        except Exception:
+            pass
+        return resp
 
     _ANCHOR_NICK_CACHE = {}
 
