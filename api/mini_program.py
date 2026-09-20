@@ -1640,7 +1640,7 @@ def init_mini_program_api(data_service, room_manager):
     # 灯牌查询逐笔日志（09-20）：resolve/check 每笔记录参数、状态、耗时、响应摘要
     @bp.before_request
     def _fc_log_start():
-        if request.path.startswith('/fansclub/'):
+        if request.path.startswith('/api/fansclub/'):
             g._fc_t0 = time.time()
 
     @bp.after_request
