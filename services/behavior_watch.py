@@ -293,7 +293,10 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
 
         page = 'pages/index/index'
         sent = 0
-        for openid in get_watch_subscribers(etype):
+        from concurrent.futures import ThreadPoolExecutor
+        _subs = get_watch_subscribers(etype)
+
+        def _send_one(openid):
             # 备注带本次发送后的剩余次数（发送成功会扣 1）
             remain = max(0, get_credit_count(openid) - 1)
             data = {
@@ -303,12 +306,17 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
             }
             try:
-                if _send_subscribe_message(openid, template_id, page, data,
-                                           etype=etype, streamer=nick,
-                                           source='behavior'):
-                    sent += 1
+                return 1 if _send_subscribe_message(openid, template_id, page, data,
+                                            etype=etype, streamer=nick,
+                                            source='behavior') else 0
             except Exception as e:
                 logger.warning(f'行为推送失败 openid={openid}: {e}')
+                return 0
+
+        if _subs:
+            with ThreadPoolExecutor(max_workers=min(16, len(_subs))) as ex:
+                for r in ex.map(_send_one, _subs):
+                    sent += r
         if sent:
             logger.info(f"行为监控触发: {nick} 在 {room_name or live_id} {event_name} 推送 {sent} 人")
         return sent > 0
@@ -417,23 +425,35 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
             pass
         now = datetime.now()
         sent = 0
+        from concurrent.futures import ThreadPoolExecutor
+        _subs = get_watch_subscribers('mic')
+        _tasks = []
         for u in cfg['users']:
             display = u.get('custom_name') or u.get('name') or u.get('id') or '用户'
-            data = {
+            base = {
                 'thing2': {'value': '【连麦检测】'[:20]},
                 'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
                 'thing10': {'value': '连麦中'[:20]},
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
             }
-            for openid in get_watch_subscribers('mic'):
-                remain = max(0, get_credit_count(openid) - 1)
-                data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
-                try:
-                    if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
-                                               etype='mic', streamer=display, source='behavior'):
-                        sent += 1
-                except Exception as e:
-                    logger.warning(f'连麦推送失败 openid={openid}: {e}')
+            for openid in _subs:
+                _tasks.append((display, openid, dict(base)))
+
+        def _send_mic_one(args):
+            display, openid, data = args
+            remain = max(0, get_credit_count(openid) - 1)
+            data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
+            try:
+                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
+                                               etype='mic', streamer=display, source='behavior') else 0
+            except Exception as e:
+                logger.warning(f'连麦推送失败 openid={openid}: {e}')
+                return 0
+
+        if _tasks:
+            with ThreadPoolExecutor(max_workers=min(16, len(_tasks))) as ex:
+                for r in ex.map(_send_mic_one, _tasks):
+                    sent += r
         if sent:
             append_event('mic', cfg['users'][0].get('name') if cfg['users'] else '', room_name or live_id,
                          '连麦中' + (f'（对端房间 {partner_room_id}）' if partner_room_id else ''), True)
@@ -477,21 +497,30 @@ def notify_monitored_mic(uid, live_id, room_name):
             return False
         now = datetime.now()
         sent = 0
-        data = {
+        from concurrent.futures import ThreadPoolExecutor
+        base = {
             'thing2': {'value': '【连麦检测】'[:20]},
             'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
             'thing10': {'value': '连麦中'[:20]},
             'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
         }
-        for openid in get_watch_subscribers('mic'):
+        _subs = get_watch_subscribers('mic')
+
+        def _send_one(openid):
+            data = dict(base)
             remain = max(0, get_credit_count(openid) - 1)
             data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
             try:
-                if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
-                                           etype='mic', streamer=display, source='behavior'):
-                    sent += 1
+                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
+                                           etype='mic', streamer=display, source='behavior') else 0
             except Exception as e:
                 logger.warning(f'连麦推送失败 openid={openid}: {e}')
+                return 0
+
+        if _subs:
+            with ThreadPoolExecutor(max_workers=min(16, len(_subs))) as ex:
+                for r in ex.map(_send_one, _subs):
+                    sent += r
         if sent:
             _NOTIFY_MONITORED_MIC_TS[key] = time.time()
             logger.info(f'连麦检测: {display} 在 {room_name or live_id} 连麦，推送 {sent} 人')
