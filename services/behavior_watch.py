@@ -300,7 +300,7 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
                 'thing2': {'value': title},
                 'thing4': {'value': desc},
                 'thing10': {'value': f'剩余通知次数：{remain}次'[:20]},
-                'time18': {'value': now.strftime('%Y-%m-%d %H:%M')},
+                'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
             }
             try:
                 if _send_subscribe_message(openid, template_id, page, data,
@@ -423,7 +423,7 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
                 'thing2': {'value': '【连麦检测】'[:20]},
                 'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
                 'thing10': {'value': '连麦中'[:20]},
-                'time18': {'value': now.strftime('%Y-%m-%d %H:%M')},
+                'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
             }
             for openid in get_watch_subscribers('mic'):
                 remain = max(0, get_credit_count(openid) - 1)
@@ -481,7 +481,7 @@ def notify_monitored_mic(uid, live_id, room_name):
             'thing2': {'value': '【连麦检测】'[:20]},
             'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
             'thing10': {'value': '连麦中'[:20]},
-            'time18': {'value': now.strftime('%Y-%m-%d %H:%M')},
+            'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
         }
         for openid in get_watch_subscribers('mic'):
             remain = max(0, get_credit_count(openid) - 1)
