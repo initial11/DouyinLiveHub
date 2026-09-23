@@ -1792,6 +1792,35 @@ def init_mini_program_api(data_service, room_manager):
             logger.warning(f'fansclub check 失败: {e}')
             return fail(1, '查询失败')
 
+    @bp.route('/mini-program/subscribe/state', methods=['GET'])
+    def mini_program_subscribe_state():
+        """跨设备设置同步：返回当前用户完整设置（types/dnd/范围/额度/昵称）。"""
+        try:
+            token = request.headers.get('X-Token') or ''
+            if not token:
+                _auth = request.headers.get('Authorization') or ''
+                if _auth.startswith('Bearer '):
+                    token = _auth[7:].strip()
+            openid = _openid_by_token(token) if token else ''
+            if not openid:
+                return fail(1, '未登录')
+            with _STORE_LOCK:
+                rec = _load_store().get(openid) or {}
+            types = rec.get('types') or []
+            return ok({
+                'types': types,
+                'only_home_streamers': bool(rec.get('only_home_streamers')),
+                'dnd_mode': bool(rec.get('dnd_mode')),
+                'dnd_start': rec.get('dnd_start') or '22:00',
+                'dnd_end': rec.get('dnd_end') or '08:00',
+                'credit_count': int(rec.get('credit_count') or 0),
+                'nickname': rec.get('nickname') or '',
+                'tool_unlocked': bool(rec.get('tool_unlocked')),
+            })
+        except Exception as e:
+            logger.error(f'/api/mini-program/subscribe/state 失败: {e}')
+            return fail(1, '服务器开小差了，请稍后重试')
+
     @bp.route('/mini-program/subscribe/streamers', methods=['GET'])
     def mini_program_subscribe_streamers():
         """查询某用户订阅的主播列表。?openid="""
