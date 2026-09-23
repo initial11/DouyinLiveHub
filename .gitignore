@@ -113,3 +113,6 @@ app.py.bak.*
 
 # WS 采样二进制（调试用，体积大）
 data/linkmic_samples/
+data/douyin_cookie_home.txt
+data/*.bak*
+data/*.flag
