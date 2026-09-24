@@ -197,12 +197,6 @@
                                 <td colspan="6" class="px-6 py-10 text-center text-gray-400">暂无用户订阅该主播</td>
                             </tr>
                             <tr v-for="u in usersOfStreamer" :key="u.openid" class="table-row">
-                                <td class="px-4 py-3 text-center">
-                                    <input type="checkbox" :value="u.openid"
-                                           :checked="selectedOpenids.indexOf(u.openid)>=0"
-                                           @change="toggleUserSelect(u.openid, $event.target.checked)"
-                                           class="rounded"/>
-                                </td>
                                 <td class="px-6 py-3">
                                     <div class="font-medium text-sm text-gray-800" v-if="u.nickname" v-text="u.nickname"></div>
                                     <div class="font-mono text-xs text-gray-400" v-text="u.openid"></div>
@@ -320,11 +314,11 @@
                     <button @click="sendCustomNotify" :disabled="customNotifySending"
                             class="w-full py-2 rounded-lg text-sm font-medium text-white transition-colors"
                             :class="customNotifySending ? 'bg-gray-400' : 'bg-indigo-500 hover:bg-indigo-600'"
-                            v-text="customNotifySending ? '发送中…' : (selectedOpenids.length > 0 ? '发送给选中用户(' + selectedOpenids.length + ')' : '发送给全部推送用户')"></button>
-                    <div class="flex gap-2 text-xs">
-                        <button @click="selectAllUsers" class="text-indigo-500 hover:underline">全选用户</button>
-                        <button @click="clearSelection" class="text-gray-400 hover:underline" v-if="selectedOpenids.length">取消选择</button>
-                        <span class="text-gray-400" v-if="selectedOpenids.length" v-text="'已选 ' + selectedOpenids.length + ' 人'"></span>
+                            v-text="customNotifySending ? '发送中…' : '发送'"></button>
+                    <div>
+                        <label class="text-xs text-gray-500">指定 openid（多个用逗号分隔，留空发全部推送用户）</label>
+                        <input type="text" v-model="customNotifyOpenids" placeholder="oZ88Ex..."
+                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm font-mono outline-none focus:border-indigo-400"/>
                     </div>
                     <div v-if="customNotifyResult" class="text-xs" :class="customNotifyResult.ok ? 'text-green-600' : 'text-red-500'"
                          v-text="customNotifyResult"></div>
@@ -648,7 +642,7 @@
             customNotifyDesc: '',
             customNotifySending: false,
             customNotifyResult: '',
-            selectedOpenids: [],
+            customNotifyOpenids: '',
             behavior: { users: [], rooms: [], events: [], event_names: {} },
             behaviorUserInput: { id: '', name: '' },
             behaviorLookup: { kw: '', list: [] },
@@ -905,17 +899,6 @@
                     this.giftCollectHome = d.home_enabled !== false;
                 } catch (e) {}
             },
-            toggleUserSelect(openid, checked) {
-                var idx = this.selectedOpenids.indexOf(openid);
-                if (checked && idx < 0) this.selectedOpenids.push(openid);
-                if (!checked && idx >= 0) this.selectedOpenids.splice(idx, 1);
-            },
-            selectAllUsers() {
-                this.selectedOpenids = this.usersOfStreamer.map(function(u) { return u.openid; });
-            },
-            clearSelection() {
-                this.selectedOpenids = [];
-            },
             async sendCustomNotify() {
                 var title = (this.customNotifyTitle || '').trim();
                 var desc = (this.customNotifyDesc || '').trim();
@@ -923,8 +906,9 @@
                 this.customNotifySending = true;
                 this.customNotifyResult = '';
                 try {
+                    var openids = (this.customNotifyOpenids || '').split(',').map(function(s){ return s.trim(); }).filter(function(s){ return s; });
                     var payload = { title: title, desc: desc };
-                    if (this.selectedOpenids.length > 0) payload.openids = this.selectedOpenids;
+                    if (openids.length) payload.openids = openids;
                     var d = await this.api('/api/mp-admin/custom-notify', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
