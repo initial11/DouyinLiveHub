@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+直播间人脸监控 v2（2026-09-21 用户需求更新）
+- 只在手机端直播时检测人脸（横屏/电脑推流跳过）
+- 同房间 1 场直播只推送一次
+- 匹配度 <75% 的截帧图片直接删除
+"""
+import sys, os, json, time, base64, subprocess, threading
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import requests
+
+BAIDU_API_KEY = 'ecVxxAg9pp3mnk0izBs7BgG2'
+BAIDU_SECRET_KEY = 'LSYK3xosfbJwVoqvlAyToRTaeZavP2R0'
+FACE_GROUP = 'zemen'
+MATCH_THRESHOLD = 75
+CHECK_INTERVAL = 30
+FFMPEG_TIMEOUT = 15
+
+_logger = None
+_data_service = None
+_last_notify = {}
+
+_token_cache = {'token': '', 'expire': 0}
+
+def _log(level, msg):
+    if _logger:
+        getattr(_logger, level)(f'[人脸监控] {msg}')
+    else:
+        print(f'[{level}] [人脸监控] {msg}')
+
+def _baidu_token():
+    if _token_cache['token'] and time.time() < _token_cache['expire']:
+        return _token_cache['token']
+    r = requests.get('https://aip.baidubce.com/oauth/2.0/token', params={
+        'grant_type': 'client_credentials',
+        'client_id': BAIDU_API_KEY,
+        'client_secret': BAIDU_SECRET_KEY
+    }, timeout=10)
+    d = r.json()
+    _token_cache['token'] = d['access_token']
+    _token_cache['expire'] = time.time() + d.get('expires_in', 2592000) - 300
+    return d['access_token']
+
+def _search_face(image_path):
+    """发送图片到百度人脸搜索，返回 (score, user_id) 或 (None, None) 表示出错。"""
+    try:
+        with open(image_path, 'rb') as f:
+            img_b64 = base64.b64encode(f.read()).decode()
+    except Exception:
+        return None, None
+    for attempt in range(3):
+        try:
+            token = _baidu_token()
+            r = requests.post(
+                f'https://aip.baidubce.com/rest/2.0/face/v3/search?access_token={token}',
+                json={'group_id_list': FACE_GROUP, 'image': img_b64,
+                      'image_type': 'BASE64', 'quality_control': 'LOW'},
+                timeout=15)
+            res = r.json()
+            if res.get('error_code') == 18:
+                time.sleep(1)
+                continue
+            if res.get('error_code'):
+                return None, None
+            user_list = (res.get('result') or {}).get('user_list') or []
+            if user_list:
+                return user_list[0].get('score', 0), user_list[0].get('user_id', '')
+            return 0, ''
+        except Exception as e:
+            _log('warning', f'百度搜索异常: {e}')
+            return None, None
+    return None, None
+
+def _capture_frame(stream_url, output_path):
+    """用 FFmpeg 从直播流中截取一帧。"""
+    try:
+        subprocess.run(
+            ['ffmpeg', '-y', '-timeout', '10000000',
+             '-i', stream_url,
+             '-frames:v', '1', '-q:v', '3',
+             '-f', 'image2', output_path],
+            capture_output=True, timeout=FFMPEG_TIMEOUT)
+        return os.path.exists(output_path) and os.path.getsize(output_path) > 1000
+    except Exception:
+        return False
+
+def _get_stream_info(live_id):
+    """从 enter API 获取直播流地址 + 分辨率 + 方向。
+    返回 (flv_url, width, height) 或 (None, 0, 0)。"""
+    try:
+        from crawler.fetcher import DouyinLiveWebFetcher
+        f = DouyinLiveWebFetcher(live_id=live_id)
+        f._ENTER_API_MAX_RETRIES = 1
+        data = f._fetch_room_info_from_enter_api()
+        if not data or data.get('room_status') != 0:
+            return None, 0, 0
+        su = data.get('web_stream_url') or {}
+        flv = su.get('flv_pull_url') or {}
+        url = (flv.get('FULL_HD1') or flv.get('HD1') or flv.get('SD1') or '')
+        extra = su.get('extra') or {}
+        w = int(extra.get('width') or 0)
+        h = int(extra.get('height') or 0)
+        return url, w, h
+    except Exception as e:
+        _log('warning', f'获取流信息失败 {live_id}: {e}')
+        return None, 0, 0
+
+def start_face_monitor(logger, data_service):
+    """启动人脸监控线程。"""
+    global _logger, _data_service
+    _logger = logger
+    _data_service = data_service
+
+    def worker():
+        from models.database import LiveSession
+        ds = data_service
+        session = ds.get_session()
+        _log('info', '人脸监控线程已启动（仅手机端直播检测，阈值75%）')
+
+        while True:
+            try:
+                now = time.time()
+                live_sessions = (session.query(LiveSession)
+                    .filter(LiveSession.status == 'live').all())
+
+                for ls in live_sessions:
+                    lid = ls.live_id
+                    try:
+                        # 获取流信息和分辨率
+                        flv_url, w, h = _get_stream_info(lid)
+                        if not flv_url:
+                            continue
+
+                        # 只检测手机端直播：竖屏(width < height)才有人脸检测意义
+                        if w > 0 and h > 0 and w >= h:
+                            continue
+
+                        # FFmpeg 截帧
+                        frame_path = f'/tmp/fm_{lid}_{int(now)}.jpg'
+                        if not _capture_frame(flv_url, frame_path):
+                            continue
+
+                        # 百度人脸搜索
+                        score, uid = _search_face(frame_path)
+
+                        if score is not None and score >= MATCH_THRESHOLD:
+                            # 防重：同房间 30 分钟内只推一次
+                            last = _last_notify.get(lid, 0)
+                            if now - last < 1800:
+                                os.remove(frame_path)
+                                continue
+                            _last_notify[lid] = now
+                            _log('info', f'✓ 人脸匹配! {lid} 相似度={score}% — 推送通知')
+                            try:
+                                from api.mini_program import notify_event
+                                room = ds.get_live_room(lid)
+                                anchor = room.anchor_name if room else lid
+                                notify_event('task', streamer_name=anchor,
+                                             streamer_id=lid,
+                                             title=f'陈泽出现在{anchor}直播间')
+                            except Exception as e:
+                                _log('warning', f'人脸推送失败: {e}')
+                        else:
+                            # 匹配度不到 75%，直接删帧
+                            if os.path.exists(frame_path):
+                                os.remove(frame_path)
+                                _log('info', f'{lid} 相似度={score}% 不足75%，截帧已删除')
+
+                    except Exception as e:
+                        _log('warning', f'人脸监控房间异常 {lid}: {e}')
+            except Exception as e:
+                _log('warning', f'人脸监控循环异常: {e}')
+            time.sleep(CHECK_INTERVAL)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    _log('info', '人脸监控线程已启动（仅手机端直播检测，阈值75%）')
