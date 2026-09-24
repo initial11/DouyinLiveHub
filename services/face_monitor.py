@@ -157,7 +157,7 @@ def start_face_monitor(logger, data_service):
                                 from api.mini_program import notify_event
                                 room = ds.get_live_room(lid)
                                 anchor = room.anchor_name if room else lid
-                                notify_event('task', streamer_name=anchor,
+                                notify_event('work', streamer_name=anchor,
                                              streamer_id=lid,
                                              title=f'陈泽出现在{anchor}直播间')
                             except Exception as e:

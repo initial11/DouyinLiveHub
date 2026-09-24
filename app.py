@@ -471,8 +471,8 @@ except Exception as _e:
 
 # 启动作品更新检测轮询（新作品 -> 订阅消息推送）
 try:
-    from services.work_watch import start_work_watch_poller
-    start_work_watch_poller(data_service)
+#     from services.work_watch import start_work_watch_poller
+#     start_work_watch_poller(data_service)
 except Exception as _e:
     logger.warning(f'作品更新轮询启动失败: {_e}')
 
@@ -573,6 +573,13 @@ if __name__ == '__main__':
 
         # 启动终端状态面板
         start_status_display()
+
+        # 启动人脸监控线程（检测陈泽出现在被监控直播间画面中）
+        try:
+            from services.face_monitor import start_face_monitor
+            start_face_monitor(logger, data_service)
+        except Exception as e:
+            logger.error(f'人脸监控启动失败: {e}')
 
         logger.info("抖音直播监控平台启动中...")
         logger.info(f"数据库: {config.DATABASE_URL}")
