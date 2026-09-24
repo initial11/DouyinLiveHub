@@ -296,6 +296,29 @@
                 </div>
             </div>
             <div class="px-6 pb-5 text-xs text-gray-400">开关状态保存在服务器 feature_flags.json，重启不丢失。</div>
+
+            <!-- 自定义通知发送 -->
+            <div class="px-6 pb-5">
+                <div class="border rounded-xl p-4 space-y-3" style="border-color: var(--accent-line, #ddd);">
+                    <div class="font-bold text-gray-900 text-sm">📢 自定义通知发送</div>
+                    <div>
+                        <label class="text-xs text-gray-500">任务名（通知标题，最长 20 字）</label>
+                        <input type="text" v-model="customNotifyTitle" maxlength="20" placeholder="例如：重要通知"
+                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm outline-none focus:border-indigo-400"/>
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-500">描述（通知正文，最长 20 字）</label>
+                        <input type="text" v-model="customNotifyDesc" maxlength="20" placeholder="例如：今晚 8 点开播"
+                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm outline-none focus:border-indigo-400"/>
+                    </div>
+                    <button @click="sendCustomNotify" :disabled="customNotifySending"
+                            class="w-full py-2 rounded-lg text-sm font-medium text-white transition-colors"
+                            :class="customNotifySending ? 'bg-gray-400' : 'bg-indigo-500 hover:bg-indigo-600'"
+                            v-text="customNotifySending ? '发送中…' : '发送给全部推送用户'"></button>
+                    <div v-if="customNotifyResult" class="text-xs" :class="customNotifyResult.ok ? 'text-green-600' : 'text-red-500'"
+                         v-text="customNotifyResult"></div>
+                </div>
+            </div>
         </div>
 
         <!-- 行为监控：被监控用户 x 被监控直播间 x 行为类型 -->
@@ -610,6 +633,10 @@
             flags: {},
             giftCollect: true,
             giftCollectHome: true,
+            customNotifyTitle: '',
+            customNotifyDesc: '',
+            customNotifySending: false,
+            customNotifyResult: '',
             behavior: { users: [], rooms: [], events: [], event_names: {} },
             behaviorUserInput: { id: '', name: '' },
             behaviorLookup: { kw: '', list: [] },
@@ -865,6 +892,24 @@
                     const d = await this.api('/api/mp-admin/gift-collect');
                     this.giftCollectHome = d.home_enabled !== false;
                 } catch (e) {}
+            },
+            async sendCustomNotify() {
+                var title = (this.customNotifyTitle || '').trim();
+                var desc = (this.customNotifyDesc || '').trim();
+                if (!title || !desc) { alert('请填写任务名和描述'); return; }
+                this.customNotifySending = true;
+                this.customNotifyResult = '';
+                try {
+                    var d = await this.api('/api/mp-admin/custom-notify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ title: title, desc: desc })
+                    });
+                    this.customNotifyResult = '已发送 ' + d.sent + '/' + d.total + ' 人';
+                } catch (e) {
+                    this.customNotifyResult = '发送失败: ' + (e.message || e);
+                }
+                this.customNotifySending = false;
             },
             async toggleGiftCollectHome(enabled) {
                 const prev = this.giftCollectHome;
