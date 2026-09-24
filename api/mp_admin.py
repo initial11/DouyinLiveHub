@@ -287,6 +287,54 @@ def init_mp_admin_api(data_service=None):
             result['enabled'] = _gc_set(bool(data.get('enabled', True)))
         return ok(result)
 
+    @bp.route('/custom-notify', methods=['POST'])
+    def custom_notify_send():
+        """后台自定义通知：用工作任务模板向指定用户或全部推送用户发送自定义通知。"""
+        data = request.get_json(silent=True) or {}
+        title = (data.get('title') or '').strip()[:20]
+        desc = (data.get('desc') or '').strip()[:20]
+        openid_list = data.get('openids') or []
+        if not title or not desc:
+            return fail(1, '请填写任务名和描述')
+
+        from api.mini_program import _send_subscribe_message, _load_store, _STORE_LOCK, TEMPLATE_IDS
+        from concurrent.futures import ThreadPoolExecutor
+        template_id = TEMPLATE_IDS.get('task')
+        if not template_id:
+            return fail(1, 'task 模板未配置')
+
+        with _STORE_LOCK:
+            store = _load_store()
+
+        if not openid_list:
+            openid_list = [oid for oid, rec in store.items() if 'live' in (rec.get('types') or [])]
+
+        now = __import__('datetime').datetime.now()
+        sent = 0
+
+        def _send(openid):
+            rec = store.get(openid) or {}
+            remain = max(0, int(rec.get('credit_count') or 0) - 1)
+            d = {
+                'thing2': {'value': title[:20]},
+                'thing4': {'value': desc[:20]},
+                'thing10': {'value': f'剩余通知次数：{remain}次'[:20]},
+                'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
+            }
+            try:
+                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', d,
+                                                    etype='task', streamer=title, source='admin') else 0
+            except Exception as e:
+                logger.warning(f'自定义通知发送失败 openid={openid}: {e}')
+                return 0
+
+        if openid_list:
+            with ThreadPoolExecutor(max_workers=min(64, len(openid_list))) as ex:
+                for r in ex.map(_send, openid_list):
+                    sent += r
+
+        return ok({'sent': sent, 'total': len(openid_list)})
+
     @bp.route('/push-logs/<int:ts>', methods=['DELETE'])
     def delete_push_log(ts):
         """按时间戳删除单条推送日志。"""
