@@ -469,9 +469,6 @@ try:
 except Exception as _e:
     logger.warning(f'连麦轮询启动失败: {_e}')
 
-# 启动作品更新检测轮询（新作品 -> 订阅消息推送）
-# 作品更新检测已停用（09-21 换为人脸监控）
-
 # 注册小程序动态页数据源（微博/抖音作品）蓝图
 try:
     app.register_blueprint(init_dynamics_api(data_service, room_manager))

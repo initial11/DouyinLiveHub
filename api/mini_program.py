@@ -45,19 +45,19 @@ logger = get_logger("api_mini_program")
 WX_APPID = os.environ.get('WX_APPID', 'wx26b2b1cebc7e0ca9')
 WX_SECRET = os.environ.get('WX_SECRET', 'e0d5516ab07eeb63d1f283b144f727ce')
 
-# 提醒类型 -> 订阅消息模板 ID（作品 work 暂不配置）
+# 提醒类型 -> 订阅消息模板 ID（作品提醒已删除，人脸检测改推人脸类型）
 TEMPLATE_IDS = {
     'live': '0hjjBnJTYGEMy9L-aCNjD9kUSqZy0Ne1fZwNpzl2x8Y',   # 开播
     'mic':  '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 连麦
+    'face': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 人脸
     'chat': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 弹幕
     'gift': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 礼物
     'task': '4oYZ6xgxRaUxDwN8jgGqOJ9PcnGh2U9tiSblm2azqds',   # 工作任务通知（测试推送用）
-    'work': 'oYZhzhSlRu4S-lviRsnzSk4XDN2AQjkd7uCz_U_bLHs',   # 账号更新提醒（作品更新）
 }
 
 TYPE_NAMES = {
-    'live': '开播', 'mic': '连麦',
-    'chat': '弹幕', 'gift': '礼物', 'work': '作品',
+    'live': '开播', 'mic': '连麦', 'face': '人脸',
+    'chat': '弹幕', 'gift': '礼物',
 }
 
 # 每个用户可累计的通知次数（额度）上限。每次「增加次数」授权成功 +1，最多到 MAX_CREDITS。
@@ -116,7 +116,6 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
     remaining=None 时回退到原 detail 文案（测试推送不走此函数，不受影响）。
 
     开播模板 0hjj...：thing1=达人名称 / thing5=直播主题 / thing4=备注 / time3=开播时间。
-    作品模板 oYZh...：thing9=账号名称 / thing3=更新内容 / thing11=备注 / time5=更新时间。
     连麦/人脸/弹幕/礼物模板 4oYZ...：thing2=任务名 / thing4=描述 / thing10=备注 / time18=提醒时间。
     """
     remark = (f'剩余通知次数：{remaining}' if remaining is not None else str(detail or ''))
@@ -126,15 +125,6 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
             'thing5': {'value': ((title or '').strip() or '主播开播啦')[:20]},  # 直播主题（真实标题，取不到回退默认）
             'thing4': {'value': remark[:20]},                        # 备注
             'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
-        }
-    if etype == 'work':
-        # 账号更新提醒模板 oYZh...：thing9 账号名称 / thing3 更新内容 / thing11 备注 / time5 更新时间
-        clean = ' '.join(str(detail or '').split()).strip()
-        return {
-            'thing9': {'value': (streamer_name or '主播')[:20]},          # 账号名称
-            'thing3': {'value': (clean or '发布了新作品')[:20]},          # 更新内容
-            'thing11': {'value': remark[:20]},                        # 备注
-            'time5': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},          # 更新时间
         }
     # 连麦/人脸/弹幕/礼物共用「工作任务通知」模板：thing2 任务名 / thing4 描述 / thing10 备注 / time18 提醒时间
     title = TYPE_NAMES.get(etype, '提醒') + '提醒'
@@ -232,7 +222,7 @@ _WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, 
 
 def _send_subscribe_message(openid, template_id, page, data,
                             etype='', streamer='', source='event', detail='',
-                            work_meta=None, update_credit=True, ts=None):
+                            update_credit=True, ts=None):
     token = _wechat_access_token()
     url = 'https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=%s' % token
     payload = {
@@ -281,8 +271,7 @@ def _send_subscribe_message(openid, template_id, page, data,
         from services.push_log import append_push_log
         append_push_log(openid, etype or '', template_id, page, success,
                         errcode=resp.get('errcode'), errmsg=resp.get('errmsg'),
-                        streamer=streamer, source=source, detail=detail,
-                        work_meta=work_meta, ts=ts)
+                        streamer=streamer, source=source, detail=detail, ts=ts)
     except Exception as e:
         logger.warning(f'推送日志记录失败: {e}')
     return success
@@ -479,13 +468,11 @@ def _in_dnd(rec):
 
 def notify_event(etype, streamer_name='', streamer_id='', detail='',
                  page='pages/index/index', throttle_seconds=300, title=None,
-                 event_time=None, work_meta=None):
+                 event_time=None):
     """主播发生指定类型事件时，向已订阅该类型的用户发送订阅消息。返回发送条数。
 
     event_time：事件真实发生时刻（datetime），开播推送传入「检测命中」时刻，
-    使微信通知里的开播时间与小程序记录口径一致；缺省为调用时刻。
-    work_meta：作品事件的附加信息 dict（cover=封面图、publish_time=发布时间），
-    原样写入推送日志供小程序作品页展示。"""
+    使微信通知里的开播时间与小程序记录口径一致；缺省为调用时刻。"""
     if etype not in TEMPLATE_IDS:
         return 0
     # 全局功能总闸：后台禁用该类型时直接跳过
@@ -553,7 +540,7 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         futures = {pool.submit(
             _send_subscribe_message, oid, template_id, page, dt,
             etype=etype, streamer=streamer_name, source='event',
-            detail=detail, work_meta=work_meta, update_credit=False, ts=event_ts): (oid, key)
+            detail=detail, update_credit=False, ts=event_ts): (oid, key)
             for oid, key, dt in tasks}
         for fut, (oid, key) in futures.items():
             try:
@@ -1111,7 +1098,6 @@ def init_mini_program_api(data_service, room_manager):
             'featureFlags': flags,
             'templates': {
                 'liveStart': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/index/index'},
-                'workUpdate': {'id': TEMPLATE_IDS.get('work', ''), 'page': 'pages/index/index'},
                 'task': {'id': TEMPLATE_IDS.get('live', ''), 'page': 'pages/help/help'},
             },
         })
@@ -1397,7 +1383,7 @@ def init_mini_program_api(data_service, room_manager):
 
     @bp.route('/mini-program/run-logs', methods=['GET'])
     def mini_program_run_logs():
-        """运行日志（订阅消息推送记录）。query: type=live|mic|face|chat|gift|work, limit。"""
+        """运行日志（订阅消息推送记录）。query: type=live|mic|face|chat|gift, limit。"""
         try:
             etype = (request.args.get('type') or 'live').strip()
             limit = request.args.get('limit', 50)
@@ -1407,8 +1393,8 @@ def init_mini_program_api(data_service, room_manager):
             # 各类型推送记录的卡片文案（此前不分类型一律写"开播提醒已推送"）
             type_desc = {
                 'live': '开播提醒已推送', 'mic': '连麦提醒已推送',
-                'chat': '弹幕提醒已推送',
-                'gift': '礼物提醒已推送', 'work': '发布作品提醒已推送',
+                'face': '人脸提醒已推送', 'chat': '弹幕提醒已推送',
+                'gift': '礼物提醒已推送',
                 'task': '任务通知已发送',
             }
             for i, lg in enumerate(logs[:max(1, min(int(limit or 50), 200))]):
@@ -1421,9 +1407,6 @@ def init_mini_program_api(data_service, room_manager):
                     'streamer': lg.get('streamer') or '',
                     'desc': (lg.get('streamer') or '主播') + (' 测试推送已发送' if lg.get('source') == 'test' else ' ' + type_desc.get(etype, '提醒已推送')),
                     'detail': lg.get('detail') or '',
-                    'work_cover': lg.get('work_cover') or '',
-                    'work_publish_time': lg.get('work_publish_time') or '',
-                    'work_avatar': lg.get('work_avatar') or '',
                     'success': bool(lg.get('success')),
                     'errmsg': lg.get('errmsg') or '',
                 })
