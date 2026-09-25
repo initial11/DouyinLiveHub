@@ -4,7 +4,7 @@
 - _fetch_anchor_profile: 昵称/头像/粉丝数（资料接口 a_bogus 签名，限流时 reflow 兜底）
 - get_anchor_follower_count / get_anchor_avatar: 场次起止粉丝数与头像
 - get_anchor_fansclub_total: 粉丝团总人数
-- sec_uid 解析结果缓存: data/dynamics_cache.json（30 天）
+- sec_uid 解析结果缓存: data/anchor_cache.json（30 天）
 """
 import json
 import os
@@ -21,7 +21,7 @@ logger = get_logger("anchor_info")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
-CACHE_PATH = os.path.join(DATA_DIR, 'dynamics_cache.json')
+CACHE_PATH = os.path.join(DATA_DIR, 'anchor_cache.json')
 
 SEC_UID_TTL = 30 * 24 * 3600   # sec_uid 解析结果缓存 30 天
 
