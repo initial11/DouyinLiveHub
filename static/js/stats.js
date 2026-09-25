@@ -345,7 +345,7 @@ const app = new Vue({
                 },
                 xAxis: {
                     type: 'category',
-                    boundaryGap: true,
+                    boundaryGap: false,
                     data: rows.map(row => row.date),
                     axisTick: { show: false },
                     axisLine: { lineStyle: { color: '#e5e7eb' } },
@@ -368,24 +368,26 @@ const app = new Vue({
                     },
                     splitLine: {
                         lineStyle: {
-                            color: '#edf2f7'
+                            color: '#eef0f7',
+                            type: 'dashed'
                         }
                     }
                 },
                 series: [{
                     name: metric.label,
-                    type: 'bar',
+                    type: 'line',
+                    smooth: 0.55,
+                    symbol: 'circle',
+                    symbolSize: 7,
+                    showSymbol: false,
                     data: seriesData,
-                    barMaxWidth: 42,
-                    barMinHeight: hasRows && !hasSignal ? 2 : 0,
-                    itemStyle: {
-                        color: hasSignal
-                            ? new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                                { offset: 0, color: color },
-                                { offset: 1, color: metric.fill }
-                            ])
-                            : '#cbd5e1',
-                        borderRadius: [6, 6, 0, 0]
+                    lineStyle: { width: 3.5, color: color },
+                    itemStyle: { color: color, borderColor: '#fff', borderWidth: 2 },
+                    areaStyle: {
+                        color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            { offset: 0, color: hasSignal ? color + '3d' : 'rgba(148,163,184,0.25)' },
+                            { offset: 1, color: 'rgba(255,255,255,0)' }
+                        ])
                     },
                     emphasis: {
                         focus: 'series'

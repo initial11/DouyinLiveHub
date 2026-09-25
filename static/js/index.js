@@ -5,6 +5,7 @@ const app = new Vue({
     el: '#app',
     data: {
         loading: true,
+        roomFilter: '',
         showAddModal: false,
         showProxyModal: false,
         showCookieModal: false,
@@ -63,6 +64,13 @@ const app = new Vue({
         }, 5000);
     },
     computed: {
+        filteredRooms() {
+            const kw = this.roomFilter.trim().toLowerCase();
+            if (!kw) return this.rooms;
+            return this.rooms.filter(r =>
+                String(r.live_id).toLowerCase().includes(kw) ||
+                String(r.anchor_name || '').toLowerCase().includes(kw));
+        },
         cookieHealth() {
             return (this.douyinCookie && this.douyinCookie.health) || { status: 'unknown' };
         },

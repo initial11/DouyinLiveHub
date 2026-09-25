@@ -3,616 +3,654 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>小程序用户管理 - 抖音直播记录站</title>
+    <title>用户管理 - 观星台控制台</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="shortcut icon" type="image/svg+xml" href="/favicon.ico">
-    <script src="https://cdn.jsdelivr.net/npm/vue@2.6.14"></script>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <script src="/static/js/vue.min.js"></script>
+    <link rel="stylesheet" href="/static/panel.css">
     <style>
-        [v-cloak] { display: none; }
-        .stat-card { transition: all 0.2s ease-in-out; }
-        .stat-card:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -2px rgba(0,0,0,.05); }
-        .table-row:hover { background-color: #eff6ff; }
-        .modal-mask { background-color: rgba(17,24,39,.5); }
+        .flag-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 15px 16px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            transition: border-color 0.15s ease;
+        }
+
+        .flag-card.on { border-color: #bfe9d9; background: linear-gradient(135deg, #f2fbf7, #ffffff); }
+        .flag-card.off { border-color: #f6caca; background: linear-gradient(135deg, #fef4f4, #ffffff); }
+        .flag-card .f-state.on { color: var(--ok-deep); }
+        .flag-card .f-state.off { color: var(--danger-deep); }
+
+        .type-toggle {
+            display: inline-block;
+            padding: 3px 10px;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            background: var(--surface);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.14s ease;
+        }
+
+        .type-toggle:hover { border-color: var(--accent-line); }
+        .type-toggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+        .inline-edit-input { min-height: 36px; }
+
+        .sub-chip {
+            display: inline-block;
+            padding: 2px 9px;
+            margin: 2px 3px 2px 0;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .sub-chip.home { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent-line); }
+        .sub-chip.named { background: var(--ok-soft); color: var(--ok-deep); }
+
+        .pick-row { border-bottom: 1px solid var(--line-2); cursor: pointer; transition: background 0.12s ease; }
+        .pick-row:hover { background: var(--accent-soft); }
+        .pick-row:last-child { border-bottom: 0; }
+
+        .remove-btn { border: 0; background: transparent; color: var(--accent); cursor: pointer;
+            width: 20px; height: 20px; border-radius: 999px; line-height: 1; }
+        .remove-btn:hover { background: var(--accent-soft); }
+
+        .custom-card { border: 1px solid var(--accent-line); border-radius: var(--radius-sm); padding: 15px 16px; }
     </style>
 </head>
-<body data-admin-prefix="{{ admin_prefix }}" class="bg-gray-100 text-gray-900">
-    <div id="app" v-cloak class="container mx-auto px-4 py-8">
-        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-8">
-            <div>
-                <h1 class="text-3xl font-bold">微信小程序用户管理</h1>
-                <p class="text-sm text-gray-600 mt-2">管理观星台小程序的订阅用户、通知额度与推送日志。</p>
-            </div>
-            <div class="flex flex-wrap gap-3">
-                <a href="{{ admin_prefix }}" class="px-4 py-2 bg-gray-500 text-white rounded-lg font-medium shadow-sm hover:bg-gray-600 transition-all">返回主页</a>
-                <a href="/logout" class="px-4 py-2 bg-gray-500 text-white rounded-lg font-medium shadow-sm hover:bg-gray-600 transition-all">退出登录</a>
-            </div>
-        </div>
-
-        <!-- 汇总卡片 -->
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
-            <div class="stat-card bg-white rounded-lg shadow p-4">
-                <div class="text-2xl font-bold text-blue-600" v-text="summary.users"></div>
-                <div class="text-sm text-gray-600">订阅用户</div>
-            </div>
-            <div class="stat-card bg-white rounded-lg shadow p-4">
-                <div class="text-2xl font-bold text-green-600" v-text="summary.subscribed"></div>
-                <div class="text-sm text-gray-600">开启提醒</div>
-            </div>
-            <div class="stat-card bg-white rounded-lg shadow p-4">
-                <div class="text-2xl font-bold text-purple-600" v-text="summary.total_credits"></div>
-                <div class="text-sm text-gray-600">累计通知额度</div>
-            </div>
-            <div class="stat-card bg-white rounded-lg shadow p-4">
-                <div class="text-2xl font-bold text-indigo-600" v-text="(summary.push||{}).total || 0"></div>
-                <div class="text-sm text-gray-600">推送记录</div>
-            </div>
-            <div class="stat-card bg-white rounded-lg shadow p-4">
-                <div class="text-2xl font-bold" :class="((summary.push||{}).fail||0) > 0 ? 'text-red-600' : 'text-gray-400'"
-                     v-text="((summary.push||{}).success||0) + ' / ' + ((summary.push||{}).total||0)"></div>
-                <div class="text-sm text-gray-600">成功 / 总推送</div>
-            </div>
-        </div>
-
-        <!-- Tab 切换 -->
-        <div class="flex gap-2 mb-4">
-            <button :class="tab==='users' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'"
-                     class="px-4 py-2 rounded-lg font-medium shadow-sm transition-all"
-                     @click="switchTab('users')">订阅用户</button>
-            <button :class="tab==='by-streamer' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'"
-                     class="px-4 py-2 rounded-lg font-medium shadow-sm transition-all"
-                     @click="switchTab('by-streamer')">订阅主播</button>
-            <button :class="tab==='global-types' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'"
-                     class="px-4 py-2 rounded-lg font-medium shadow-sm transition-all"
-                     @click="switchTab('global-types')">提醒类型开关</button>
-            <button :class="tab==='behavior' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'"
-                     class="px-4 py-2 rounded-lg font-medium shadow-sm transition-all"
-                     @click="switchTab('behavior')">行为监控</button>
-            <button :class="tab==='logs' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'"
-                     class="px-4 py-2 rounded-lg font-medium shadow-sm transition-all"
-                     @click="switchTab('logs')">推送日志</button>
-        </div>
-
-        <!-- 用户列表 -->
-        <div v-if="tab==='users'" class="bg-white rounded-lg shadow">
-            <div class="px-6 py-4 border-b flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <h2 class="text-xl font-bold">订阅用户（<span v-text="users.length"></span>）</h2>
-                <div class="flex flex-wrap gap-2">
-                    <input v-model="userFilter" placeholder="按昵称 / openid 过滤…"
-                           class="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
-                    <select v-model="typeFilter"
-                            class="px-3 py-2 border rounded-lg text-sm bg-white focus:outline-none">
-                        <option value="all">全部提醒类型</option>
-                        <option v-for="(name, key) in typeNames" :key="key" :value="key"
-                                v-text="'已开 ' + name"></option>
-                        <option value="off">提醒全关</option>
-                    </select>
+<body data-admin-prefix="{{ admin_prefix }}">
+    <div id="app" v-cloak>
+        <div class="layout">
+                        <aside class="sidebar">
+                <div class="sidebar-brand">
+                    <div class="brand-mark">✦</div>
+                    <div class="brand-name">观星台</div>
                 </div>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-sm">
-                    <thead class="bg-gray-50 text-gray-600 text-left">
-                        <tr>
-                            <th class="px-6 py-3 font-medium">用户（昵称 / OpenID）</th>
-                            <th class="px-4 py-3 font-medium">提醒类型（点击切换）</th>
-                            <th class="px-4 py-3 font-medium">订阅主播</th>
-                            <th class="px-4 py-3 font-medium">通知额度</th>
-                            <th class="px-4 py-3 font-medium">免打扰</th>
-                            <th class="px-4 py-3 font-medium">仅推送陈泽主账号</th>
-                            <th class="px-4 py-3 font-medium">更新时间</th>
-                            <th class="px-6 py-3 font-medium text-right">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y">
-                        <tr v-if="filteredUsers.length === 0">
-                            <td colspan="8" class="px-6 py-10 text-center text-gray-400">暂无订阅用户</td>
-                        </tr>
-                        <tr v-for="u in filteredUsers" :key="u.openid" class="table-row">
-                            <td class="px-6 py-3">
-                                <div class="font-medium text-sm text-gray-800" v-if="u.nickname" v-text="u.nickname"></div>
-                                <div class="font-mono text-xs text-gray-400" v-text="u.openid"></div>
-                            </td>
-                            <td class="px-4 py-3">
-                                <button v-for="(name, key) in typeNames" :key="key"
-                                        @click="toggleType(u, key)"
-                                        class="inline-block rounded px-2 py-0.5 text-xs mr-1 mb-1 border transition-all"
-                                        :class="u.types.includes(key) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-400 border-gray-200 hover:border-indigo-300'"
-                                        v-text="name"></button>
-                            </td>
-                            <td class="px-4 py-3 max-w-xs">
-                                <template v-if="(u.types || []).includes('live')">
-                                    <span class="inline-block bg-indigo-50 text-indigo-600 border border-indigo-200 rounded px-2 py-0.5 text-xs mr-1 mb-1"
-                                          :title="'首页固定账号（陈泽- / 陈泽陈泽 / 活着不玩不如死），随实时推送总开关自动订阅' + (u.only_home_streamers ? '，当前仅推送陈泽主账号' : '')">首页账号</span>
-                                    <span v-for="n in u.subscribed_names" :key="n"
-                                          class="inline-block bg-emerald-100 text-emerald-700 rounded px-2 py-0.5 text-xs mr-1 mb-1"
-                                          v-text="n"></span>
-                                </template>
-                                <span v-else class="text-gray-400 text-xs">未开启推送</span>
-                            </td>
-                            <td class="px-4 py-3">
-                                <span class="font-semibold" :class="u.credit_count > 0 ? 'text-green-600' : 'text-gray-400'"
-                                      v-text="u.credit_count"></span>
-                                <span class="text-gray-400 text-xs"> / <span v-text="summary.max_credits"></span></span>
-                            </td>
-                            <td class="px-4 py-3">
-                                <span v-if="u.dnd_mode" class="text-amber-600" v-text="u.dnd_start + ' - ' + u.dnd_end"></span>
-                                <span v-else class="text-gray-400">关闭</span>
-                            </td>
-                            <td class="px-4 py-3">
-                                <span :class="u.only_home_streamers ? 'text-gray-700' : 'text-gray-400'"
-                                      v-text="u.only_home_streamers ? '是' : '否'"></span>
-                            </td>
-                            <td class="px-4 py-3 text-gray-500" v-text="fmtTime(u.updated_at)"></td>
-                            <td class="px-6 py-3 text-right whitespace-nowrap">
-                                <button @click="testPush(u)"
-                                        class="text-indigo-600 hover:text-indigo-800 font-medium mr-3">测试推送</button>
-                                <button @click="openEditModal(u)"
-                                        class="text-blue-600 hover:text-blue-800 font-medium mr-3">编辑</button>
-                                <button @click="deleteUser(u)"
-                                        class="text-red-600 hover:text-red-800 font-medium">删除</button>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- 订阅主播：按主播筛选订阅了它的用户 -->
-        <div v-if="tab==='by-streamer'" class="bg-white rounded-lg shadow">
-            <div class="px-6 py-4 border-b flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <h2 class="text-xl font-bold">订阅主播查询</h2>
-                <select v-model="streamerFilter"
-                        class="px-3 py-2 border rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400">
-                    <option value="">选择主播…</option>
-                    <option v-for="st in streamers" :key="st.id" :value="st.id"
-                            v-text="st.name + (homeIds.includes(String(st.id)) ? '·首页' : '') + '（' + st.id + '）'"></option>
-                </select>
-            </div>
-            <div v-if="!streamerFilter" class="px-6 py-10 text-center text-gray-400">请先选择主播</div>
-            <div v-else>
-                <div class="px-6 py-4 text-sm text-gray-600">
-                    <template v-if="homeIds.includes(String(streamerFilter))">
-                        首页账号 <span class="font-bold text-gray-900" v-text="'（' + streamerName(streamerFilter) + '·首页，自动订阅）'"></span>
-                        当前可推送的用户共 <span class="font-bold text-indigo-600" v-text="usersOfStreamer.length"></span> 人
-                    </template>
-                    <template v-else>
-                        订阅了 <span class="font-bold text-gray-900" v-text="streamerName(streamerFilter)"></span>
-                        的用户共 <span class="font-bold text-indigo-600" v-text="usersOfStreamer.length"></span> 人
-                    </template>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead class="bg-gray-50 text-gray-600 text-left">
-                            <tr>
-                                <th class="px-6 py-3 font-medium">OpenID</th>
-                                <th class="px-4 py-3 font-medium">提醒类型</th>
-                                <th class="px-4 py-3 font-medium">通知额度</th>
-                                <th class="px-4 py-3 font-medium">免打扰</th>
-                                <th class="px-4 py-3 font-medium">更新时间</th>
-                                <th class="px-6 py-3 font-medium text-right">操作</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y">
-                            <tr v-if="usersOfStreamer.length === 0">
-                                <td colspan="6" class="px-6 py-10 text-center text-gray-400">暂无用户订阅该主播</td>
-                            </tr>
-                            <tr v-for="u in usersOfStreamer" :key="u.openid" class="table-row">
-                                <td class="px-6 py-3">
-                                    <div class="font-medium text-sm text-gray-800" v-if="u.nickname" v-text="u.nickname"></div>
-                                    <div class="font-mono text-xs text-gray-400" v-text="u.openid"></div>
-                                </td>
-                                <td class="px-4 py-3">
-                                    <span v-for="t in u.types" :key="t"
-                                          class="inline-block bg-indigo-100 text-indigo-700 rounded px-2 py-0.5 text-xs mr-1"
-                                          v-text="typeName(t)"></span>
-                                    <span v-if="!u.types.length" class="text-gray-400">未开启</span>
-                                </td>
-                                <td class="px-4 py-3 font-semibold" v-text="u.credit_count"></td>
-                                <td class="px-4 py-3">
-                                    <span v-if="u.dnd_mode" class="text-amber-600" v-text="u.dnd_start + ' - ' + u.dnd_end"></span>
-                                    <span v-else class="text-gray-400">关闭</span>
-                                </td>
-                                <td class="px-4 py-3 text-gray-500" v-text="fmtTime(u.updated_at)"></td>
-                                <td class="px-6 py-3 text-right whitespace-nowrap">
-                                    <button v-if="!homeIds.includes(String(streamerFilter))"
-                                            @click="removeStreamerSub(u, streamerFilter)"
-                                            class="text-red-600 hover:text-red-800 font-medium">取消该订阅</button>
-                                    <span v-else class="text-gray-400 text-xs">自动订阅</span>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-
-        <!-- 提醒类型全局开关（功能总闸） -->
-        <div v-if="tab==='global-types'" class="bg-white rounded-lg shadow">
-            <div class="px-6 py-4 border-b">
-                <h2 class="text-xl font-bold">提醒类型总开关</h2>
-                <p class="text-sm text-gray-500 mt-1">关闭某类提醒后立即生效：所有用户都不再收到该类推送，小程序端对应功能同步禁用。与单个用户的开关相互独立。</p>
-            </div>
-            <div class="px-6 py-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                <div v-for="(name, key) in typeNames" :key="key"
-                     class="border rounded-xl p-4 flex items-center justify-between gap-3"
-                     :class="(flags[key] !== false) ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'">
-                    <div>
-                        <div class="font-bold text-gray-900" v-text="name"></div>
-                        <div class="text-sm" :class="(flags[key] !== false) ? 'text-green-600' : 'text-red-500'"
-                             v-text="(flags[key] !== false) ? '已启用' : '已禁用'"></div>
-                        <div class="text-xs text-gray-400 mt-0.5">
-                            用户自行开启 <span v-text="typeGlobalCount(key)"></span> 人
+                <nav class="sidebar-nav">
+                    <a class="nav-item" href="{{ admin_prefix }}">
+                        <span class="nav-ico">▦</span>仪表盘<span class="nav-chevron">›</span>
+                    </a>
+                    <a class="nav-item" href="{{ admin_prefix }}/stats">
+                        <span class="nav-ico">📈</span>数据统计<span class="nav-chevron">›</span>
+                    </a>
+                    <a class="nav-item" href="{{ admin_prefix }}/history">
+                        <span class="nav-ico">🗄</span>归档管理<span class="nav-chevron">›</span>
+                    </a>
+                    <a class="nav-item active" href="{{ admin_prefix }}/mp-users">
+                        <span class="nav-ico">👥</span>用户管理<span class="nav-chevron">⌃</span>
+                    </a>
+                </nav>
+                <div class="sidebar-foot">
+                    <div class="promo-card">
+                        <div class="promo-title">实时监控运行中<br>开播·连麦·人脸·弹幕</div>
+                        <div class="promo-sub">命中即推送，一场不多漏</div>
+                        <a href="{{ admin_prefix }}/stats" class="promo-btn">查看数据统计</a>
+                    </div>
+                    <div class="user-chip">
+                        <span class="chip-avatar">R</span>
+                        <div class="user-meta">
+                            <b>root</b>
+                            <span>管理员</span>
                         </div>
+                        <a href="/logout" class="user-exit" title="退出登录">⏻</a>
                     </div>
-                    <label class="inline-flex items-center cursor-pointer">
-                        <input type="checkbox" :checked="flags[key] !== false"
-                               @change="toggleFlag(key, $event.target.checked)" class="sr-only">
-                        <span class="relative inline-block w-12 h-6 rounded-full transition-colors"
-                              :class="(flags[key] !== false) ? 'bg-green-500' : 'bg-gray-300'">
-                            <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
-                                  :style="(flags[key] !== false) ? 'transform:translateX(24px)' : ''"></span>
-                        </span>
-                    </label>
                 </div>
-            </div>
-            <!-- 礼物采集总开关（除首页账号外） -->
-            <div class="px-6 pb-5">
-                <div class="border rounded-xl p-4 flex items-center justify-between gap-3"
-                     :class="giftCollect ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'">
+            </aside>
+
+            <main class="main">
+                <div class="page-head">
                     <div>
-                        <div class="font-bold text-gray-900">礼物采集（除首页账号）</div>
-                        <div class="text-sm" :class="giftCollect ? 'text-green-600' : 'text-red-500'"
-                             v-text="giftCollect ? '采集中' : '已停止采集'"></div>
-                        <div class="text-xs text-gray-400 mt-0.5">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「该账号已关闭礼物采集」。首页三账号由下方独立开关控制。</div>
-                    </div>
-                    <label class="inline-flex items-center cursor-pointer">
-                        <input type="checkbox" :checked="giftCollect" @change="toggleGiftCollect($event.target.checked)" class="sr-only">
-                        <span class="relative inline-block w-12 h-6 rounded-full transition-colors"
-                              :class="giftCollect ? 'bg-green-500' : 'bg-gray-300'">
-                            <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
-                                  :style="giftCollect ? 'transform:translateX(24px)' : ''"></span>
-                        </span>
-                    </label>
-                </div>
-            </div>
-            <!-- 礼物采集独立开关（首页三账号） -->
-            <div class="px-6 pb-5">
-                <div class="border rounded-xl p-4 flex items-center justify-between gap-3"
-                     :class="giftCollectHome ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'">
-                    <div>
-                        <div class="font-bold text-gray-900">礼物采集（首页三账号）</div>
-                        <div class="text-sm" :class="giftCollectHome ? 'text-green-600' : 'text-red-500'"
-                             v-text="giftCollectHome ? '采集中' : '已停止采集'"></div>
-                        <div class="text-xs text-gray-400 mt-0.5">独立控制首页三账号的礼物采集，与上方总开关互不影响。</div>
-                    </div>
-                    <label class="inline-flex items-center cursor-pointer">
-                        <input type="checkbox" :checked="giftCollectHome" @change="toggleGiftCollectHome($event.target.checked)" class="sr-only">
-                        <span class="relative inline-block w-12 h-6 rounded-full transition-colors"
-                              :class="giftCollectHome ? 'bg-green-500' : 'bg-gray-300'">
-                            <span class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform"
-                                  :style="giftCollectHome ? 'transform:translateX(24px)' : ''"></span>
-                        </span>
-                    </label>
-                </div>
-            </div>
-            <div class="px-6 pb-5 text-xs text-gray-400">开关状态保存在服务器 feature_flags.json，重启不丢失。</div>
-
-            <!-- 自定义通知发送 -->
-            <div class="px-6 pb-5">
-                <div class="border rounded-xl p-4 space-y-3" style="border-color: var(--accent-line, #ddd);">
-                    <div class="font-bold text-gray-900 text-sm">📢 自定义通知发送</div>
-                    <div>
-                        <label class="text-xs text-gray-500">任务名（通知标题，最长 20 字）</label>
-                        <input type="text" v-model="customNotifyTitle" maxlength="20" placeholder="例如：重要通知"
-                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm outline-none focus:border-indigo-400"/>
-                    </div>
-                    <div>
-                        <label class="text-xs text-gray-500">描述（通知正文，最长 20 字）</label>
-                        <input type="text" v-model="customNotifyDesc" maxlength="20" placeholder="例如：今晚 8 点开播"
-                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm outline-none focus:border-indigo-400"/>
-                    </div>
-                    <button @click="sendCustomNotify" :disabled="customNotifySending"
-                            class="w-full py-2 rounded-lg text-sm font-medium text-white transition-colors"
-                            :class="customNotifySending ? 'bg-gray-400' : 'bg-indigo-500 hover:bg-indigo-600'"
-                            v-text="customNotifySending ? '发送中…' : '发送'"></button>
-                    <div>
-                        <label class="text-xs text-gray-500">指定 openid（多个用逗号分隔，留空发全部推送用户）</label>
-                        <input type="text" v-model="customNotifyOpenids" placeholder="oZ88Ex..."
-                               class="w-full mt-1 px-3 py-2 border rounded-lg text-sm font-mono outline-none focus:border-indigo-400"/>
-                    </div>
-                    <div v-if="customNotifyResult" class="text-xs" :class="customNotifyResult.ok ? 'text-green-600' : 'text-red-500'"
-                         v-text="customNotifyResult"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 行为监控：被监控用户 x 被监控直播间 x 行为类型 -->
-        <div v-if="tab==='behavior'" class="bg-white rounded-lg shadow">
-            <div class="px-6 py-4 border-b">
-                <h2 class="text-xl font-bold">行为监控</h2>
-                <p class="text-sm text-gray-500 mt-1">被监控用户在勾选的直播间内发生勾选的行为（弹幕/连麦/礼物）时，向开启了对应提醒的用户推送通知；人脸检测也仅在勾选的直播间内进行。勾选「隐藏」的直播间不在后台首页和小程序中展示，仅此处可见。</p>
-            </div>
-
-            <!-- 被监控用户 -->
-            <div class="px-6 py-5 border-b">
-                <h3 class="font-bold text-gray-800 mb-3">被监控用户</h3>
-                <div class="flex flex-wrap gap-2 mb-2">
-                    <input v-model="behaviorLookup.kw" placeholder="输入昵称搜索真实用户ID（抖音号无效）"
-                           class="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" style="min-width:260px">
-                    <button @click="searchBehaviorUser"
-                            class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-all">搜索</button>
-                    <input v-model="behaviorUserInput.id" placeholder="用户ID（可留空自动取）"
-                           class="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
-                    <input v-model="behaviorUserInput.name" placeholder="昵称（可选）"
-                           class="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
-                    <button @click="addBehaviorUser"
-                            class="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700 transition-all">添加</button>
-                </div>
-                <div v-if="behaviorLookup.list.length" class="border rounded-lg mb-3 divide-y text-sm">
-                    <div v-for="c in behaviorLookup.list" :key="c.id"
-                         class="flex items-center justify-between px-3 py-2 hover:bg-indigo-50 cursor-pointer"
-                         @click="pickBehaviorUser(c)">
-                        <span>
-                            <span class="font-medium" v-text="c.name"></span>
-                            <span class="text-gray-400 ml-2 text-xs" v-text="c.id"></span>
-                        </span>
-                        <span class="text-xs text-gray-400" v-text="c.count + ' 条弹幕'"></span>
+                        <div class="greet-eyebrow">Hi, <b>root</b>,</div>
+                        <h1>小程序用户管理</h1>
+                        <div class="page-desc">管理观星台小程序的订阅用户、通知额度与推送日志。</div>
                     </div>
                 </div>
-                <p class="text-xs text-gray-400 mb-3">监控用的ID是消息内的数字用户ID（非主页抖音号）。输入昵称搜索该用户在监控直播间的历史弹幕，点击结果自动填入。</p>
-                <div class="flex flex-wrap gap-2">
-                    <span v-for="u in behavior.users" :key="u.id"
-                          class="inline-flex items-center bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full pl-3 pr-1 py-1 text-sm">
-                        <span v-text="u.name || u.id"></span>
-                        <button @click="removeBehaviorUser(u)" class="ml-2 w-5 h-5 rounded-full text-indigo-400 hover:bg-indigo-200 hover:text-indigo-700">×</button>
-                    </span>
-                    <span v-if="!behavior.users.length" class="text-gray-400 text-sm">暂无，请添加</span>
-                </div>
-            </div>
 
-            <!-- 被监控直播间 -->
-            <div class="px-6 py-5 border-b">
-                <h3 class="font-bold text-gray-800 mb-3">被监控直播间</h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    <label v-for="r in behavior.rooms" :key="r.id"
-                           class="flex items-center justify-between border rounded-lg px-3 py-2.5 text-sm"
-                           :class="r.watched ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white'">
-                        <label class="flex items-center cursor-pointer">
-                            <input type="checkbox" :checked="r.watched" @change="toggleWatchRoom(r, $event.target.checked)" class="mr-2">
-                            <span class="font-medium" v-text="r.name"></span>
-                            <span class="text-gray-400 ml-1 text-xs" v-text="r.id"></span>
-                        </label>
-                        <label class="flex items-center cursor-pointer text-xs text-gray-500">
-                            <input type="checkbox" :checked="r.hidden" @change="toggleRoomHidden(r, $event.target.checked)" class="mr-1">
-                            隐藏
-                        </label>
-                    </label>
-                </div>
-                <p class="text-xs text-gray-400 mt-2">勾选 = 加入被监控直播间；「隐藏」= 不在后台首页和小程序展示。</p>
-            </div>
-
-            <!-- 监控行为 -->
-            <div class="px-6 py-5">
-                <h3 class="font-bold text-gray-800 mb-3">监控行为</h3>
-                <div class="flex flex-wrap gap-3">
-                    <label v-for="(name, key) in behavior.event_names" :key="key"
-                           class="inline-flex items-center cursor-pointer border rounded-lg px-4 py-2 text-sm font-medium"
-                           :class="behavior.events.includes(key) ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500'">
-                        <input type="checkbox" :checked="behavior.events.includes(key)"
-                               @change="toggleBehaviorEvent(key, $event.target.checked)" class="mr-2">
-                        <span v-text="name"></span>
-                    </label>
-                </div>
-                <p class="text-xs text-gray-400 mt-3">行为发生即推送（不受「仅推送陈泽主账号」和订阅主播过滤限制，但受提醒类型总开关、用户提醒开关和额度限制）。连麦提醒来自直播房间 WS 消息流的成员事件，被监控用户在被监控直播间上麦即触发。</p>
-            </div>
-
-            <!-- 事件记录列表 -->
-            <div class="px-6 pb-5 border-b">
-                <div class="flex items-center justify-between mb-3">
-                    <h3 class="font-bold text-gray-800">事件记录（最近 50 条）</h3>
-                    <select v-model="eventTypeFilter" @change="loadBehaviorEvents"
-                            class="px-3 py-1.5 border rounded-lg bg-white text-sm focus:outline-none">
-                        <option value="">全部类型</option>
-                        <option value="chat">弹幕</option>
-                        <option value="gift">礼物</option>
-                        <option value="mic">连麦</option>
-                    </select>
-                </div>
-                <div class="overflow-x-auto border rounded-lg">
-                    <table class="w-full text-sm">
-                        <thead class="bg-gray-50 text-gray-600 text-left">
-                            <tr>
-                                <th class="px-4 py-2.5 font-medium">时间</th>
-                                <th class="px-4 py-2.5 font-medium">类型</th>
-                                <th class="px-4 py-2.5 font-medium">用户</th>
-                                <th class="px-4 py-2.5 font-medium">直播间</th>
-                                <th class="px-4 py-2.5 font-medium">内容</th>
-                                <th class="px-4 py-2.5 font-medium text-right">操作</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y">
-                            <tr v-if="behaviorEvents.length === 0">
-                                <td colspan="6" class="px-4 py-8 text-center text-gray-400">暂无事件记录</td>
-                            </tr>
-                            <tr v-for="ev in behaviorEvents" :key="ev.ts" class="table-row">
-                                <td class="px-4 py-2.5 text-gray-500 whitespace-nowrap" v-text="fmtTime(ev.ts)"></td>
-                                <td class="px-4 py-2.5">
-                                    <span class="inline-block bg-emerald-100 text-emerald-700 rounded px-2 py-0.5 text-xs"
-                                          v-text="behavior.event_names[ev.etype] || typeNames[ev.etype] || ev.etype"></span>
-                                </td>
-                                <td class="px-4 py-2.5" v-text="ev.user"></td>
-                                <td class="px-4 py-2.5" v-text="ev.room"></td>
-                                <td class="px-4 py-2.5 max-w-xs truncate" v-text="ev.content"></td>
-                                <td class="px-4 py-2.5 text-right">
-                                    <button @click="deleteBehaviorEvent(ev)"
-                                            class="text-red-600 hover:text-red-800 font-medium text-xs">删除</button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- 清除行为事件记录 -->
-            <div class="px-6 pb-5">
-                <h3 class="font-bold text-gray-800 mb-3">清除事件记录</h3>
-                <div class="flex flex-wrap gap-2 items-center">
-                    <select v-model="clearEventType" class="px-3 py-2 border rounded-lg bg-white text-sm focus:outline-none">
-                        <option value="">全部类型</option>
-                        <option v-for="(name, key) in behavior.event_names" :key="key" :value="key" v-text="name"></option>
-                    </select>
-                    <button @click="clearBehaviorEvents"
-                            class="px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-medium hover:bg-red-600 transition-all">清除事件记录</button>
-                </div>
-                <p class="text-xs text-gray-400 mt-2">清除的是行为监控的事件记录（小程序运行日志展示用），不影响监控运行。</p>
-            </div>
-        </div>
-
-        <!-- 推送日志 -->
-        <div v-if="tab==='logs'" class="bg-white rounded-lg shadow">
-            <div class="px-6 py-4 border-b flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <h2 class="text-xl font-bold">推送日志</h2>
-                <div class="flex flex-wrap gap-2 items-center text-sm">
-                    <select v-model="clearLogType" class="px-3 py-2 border rounded-lg bg-white focus:outline-none">
-                        <option value="">全部类型</option>
-                        <option v-for="(name, key) in typeNames" :key="key" :value="key" v-text="name"></option>
-                    </select>
-                    <button @click="clearPushLogs"
-                            class="px-3 py-2 bg-red-500 text-white rounded-lg font-medium hover:bg-red-600 transition-all">清除日志</button>
-                    <input v-model="logFilter.openid" placeholder="openid"
-                           class="px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400" style="width:200px">
-                    <select v-model="logFilter.success"
-                            class="px-3 py-2 border rounded-lg bg-white focus:outline-none">
-                        <option value="all">全部状态</option>
-                        <option value="1">仅成功</option>
-                        <option value="0">仅失败</option>
-                    </select>
-                    <button @click="loadLogs"
-                            class="px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium shadow-sm hover:bg-indigo-700 transition-all">查询</button>
-                </div>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-sm">
-                    <thead class="bg-gray-50 text-gray-600 text-left">
-                        <tr>
-                            <th class="px-6 py-3 font-medium">时间</th>
-                            <th class="px-4 py-3 font-medium">OpenID</th>
-                            <th class="px-4 py-3 font-medium">类型</th>
-                            <th class="px-4 py-3 font-medium">来源</th>
-                            <th class="px-4 py-3 font-medium">主播</th>
-                            <th class="px-4 py-3 font-medium">结果</th>
-                            <th class="px-4 py-3 font-medium">错误信息</th>
-                            <th class="px-4 py-2 font-medium text-right">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y">
-                        <tr v-if="logs.length === 0">
-                            <td colspan="8" class="px-6 py-10 text-center text-gray-400">暂无推送记录</td>
-                        </tr>
-                        <tr v-for="(l, i) in logs" :key="i" class="table-row">
-                            <td class="px-6 py-3 text-gray-500 whitespace-nowrap" v-text="fmtTime(l.ts)"></td>
-                            <td class="px-4 py-3 font-mono text-xs" v-text="l.openid"></td>
-                            <td class="px-4 py-3">
-                                <span class="inline-block bg-indigo-100 text-indigo-700 rounded px-2 py-0.5 text-xs"
-                                      v-text="typeName(l.etype)"></span>
-                            </td>
-                            <td class="px-4 py-3 text-gray-600" v-text="l.source === 'test' ? '手动测试' : '事件触发'"></td>
-                            <td class="px-4 py-3 text-gray-600" v-text="l.streamer || '-'"></td>
-                            <td class="px-4 py-3">
-                                <span v-if="l.success" class="text-green-600 font-medium">成功</span>
-                                <span v-else class="text-red-600 font-medium">失败</span>
-                            </td>
-                            <td class="px-4 py-3 text-xs text-gray-500"
-                                v-text="l.success ? '-' : ((l.errcode || '') + ' ' + (l.errmsg || ''))"></td>
-                            <td class="px-4 py-2 text-right">
-                                <button @click="deletePushLog(l)"
-                                        class="text-red-600 hover:text-red-800 font-medium text-xs">删除</button>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- 新增/编辑弹窗 -->
-        <div v-if="showModal" class="fixed inset-0 modal-mask flex items-center justify-center z-50 p-4" @click.self="closeModal">
-            <div class="bg-white rounded-xl shadow-2xl w-full max-w-lg">
-                <div class="px-6 py-4 border-b">
-                    <h3 class="text-lg font-bold" v-text="modalMode === 'create' ? '新增订阅用户' : '编辑订阅用户'"></h3>
-                </div>
-                <div class="px-6 py-4 space-y-4">
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">OpenID</label>
-                        <input v-model.trim="form.openid" :disabled="modalMode === 'edit'"
-                               placeholder="用户的微信 openid"
-                               class="w-full px-3 py-2 border rounded-lg font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                               :class="modalMode === 'edit' ? 'bg-gray-100' : ''">
+                <!-- 汇总卡片 -->
+                <div class="stat-grid cols-5">
+                    <div class="stat-card tone-accent">
+                        <div class="stat-value" v-text="summary.users"></div>
+                        <div class="stat-label">订阅用户</div>
                     </div>
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">提醒类型</label>
+                    <div class="stat-card tone-ok">
+                        <div class="stat-value" v-text="summary.subscribed"></div>
+                        <div class="stat-label">开启提醒</div>
+                    </div>
+                    <div class="stat-card tone-violet">
+                        <div class="stat-value" v-text="summary.total_credits"></div>
+                        <div class="stat-label">累计通知额度</div>
+                    </div>
+                    <div class="stat-card tone-info">
+                        <div class="stat-value" v-text="(summary.push||{}).total || 0"></div>
+                        <div class="stat-label">推送记录</div>
+                    </div>
+                    <div class="stat-card" :class="((summary.push||{}).fail||0) > 0 ? 'tone-danger' : 'tone-ink'">
+                        <div class="stat-value" v-text="((summary.push||{}).success||0) + ' / ' + ((summary.push||{}).total||0)"></div>
+                        <div class="stat-label">成功 / 总推送</div>
+                    </div>
+                </div>
+
+                <!-- Tab 切换 -->
+                <div class="tabs">
+                    <button :class="['tab-btn', tab==='users' ? 'active' : '']" @click="switchTab('users')">订阅用户</button>
+                    <button :class="['tab-btn', tab==='by-streamer' ? 'active' : '']" @click="switchTab('by-streamer')">订阅主播</button>
+                    <button :class="['tab-btn', tab==='global-types' ? 'active' : '']" @click="switchTab('global-types')">提醒类型开关</button>
+                    <button :class="['tab-btn', tab==='behavior' ? 'active' : '']" @click="switchTab('behavior')">行为监控</button>
+                    <button :class="['tab-btn', tab==='logs' ? 'active' : '']" @click="switchTab('logs')">推送日志</button>
+                </div>
+
+                <!-- 用户列表 -->
+                <div v-if="tab==='users'" class="card">
+                    <div class="card-head">
+                        <h2>订阅用户（<span v-text="users.length"></span>）</h2>
                         <div class="flex flex-wrap gap-2">
-                            <label v-for="(name, key) in typeNames" :key="key"
-                                   class="inline-flex items-center cursor-pointer bg-gray-100 rounded-lg px-3 py-1.5 text-sm"
-                                   :class="form.types.includes(key) ? 'bg-indigo-600 text-white' : ''">
-                                <input type="checkbox" :value="key" v-model="form.types" class="mr-1.5">
-                                <span v-text="name"></span>
-                            </label>
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">通知额度（0-<span v-text="summary.max_credits"></span>）</label>
-                            <input v-model.number="form.credit_count" type="number" min="0" :max="summary.max_credits"
-                                   class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">仅推送陈泽主账号</label>
-                            <select v-model="form.only_home_streamers"
-                                    class="w-full px-3 py-2 border rounded-lg bg-white focus:outline-none">
-                                <option :value="true">是（只推送陈泽-）</option>
-                                <option :value="false">否（首页账号全推送）</option>
+                            <input class="input inline-edit-input" style="width:220px;" v-model="userFilter" placeholder="按昵称 / openid 过滤…">
+                            <select class="select inline-edit-input" style="width:170px;" v-model="typeFilter">
+                                <option value="all">全部提醒类型</option>
+                                <option v-for="(name, key) in typeNames" :key="key" :value="key"
+                                        v-text="'已开 ' + name"></option>
+                                <option value="off">提醒全关</option>
                             </select>
                         </div>
                     </div>
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">订阅主播（仅对非首页主播生效；不选 = 推送全部非首页主播）</label>
-                        <div class="flex flex-wrap gap-2">
-                            <label v-for="st in streamers" :key="st.id"
-                                   class="inline-flex items-center rounded-lg px-3 py-1.5 text-sm"
-                                   :class="isHomeStreamer(st) ? 'bg-indigo-50 text-indigo-400 border border-indigo-200 cursor-not-allowed' : (form.subscribed_ids.includes(st.id) ? 'bg-emerald-600 text-white cursor-pointer' : 'bg-gray-100 cursor-pointer')"
-                                   :title="isHomeStreamer(st) ? '首页固定账号：跟随实时推送总开关自动订阅，不受此处勾选影响' : ''">
-                                <input type="checkbox" :value="st.id" v-model="form.subscribed_ids" class="mr-1.5" :disabled="isHomeStreamer(st)">
-                                <span v-text="st.name + (isHomeStreamer(st) ? '·首页' : '')"></span>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>用户（昵称 / OpenID）</th>
+                                    <th>提醒类型（点击切换）</th>
+                                    <th>订阅主播</th>
+                                    <th>通知额度</th>
+                                    <th>免打扰</th>
+                                    <th>仅推送陈泽主账号</th>
+                                    <th>更新时间</th>
+                                    <th class="th-r">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="filteredUsers.length === 0">
+                                    <td colspan="8" class="empty-state">暂无订阅用户</td>
+                                </tr>
+                                <tr v-for="u in filteredUsers" :key="u.openid">
+                                    <td>
+                                        <div class="clip bold fs-13" v-if="u.nickname" v-text="u.nickname"></div>
+                                        <div class="mono text-faint" v-text="u.openid"></div>
+                                    </td>
+                                    <td>
+                                        <button v-for="(name, key) in typeNames" :key="key"
+                                                @click="toggleType(u, key)"
+                                                :class="['type-toggle', u.types.includes(key) ? 'on' : '']"
+                                                v-text="name"></button>
+                                    </td>
+                                    <td class="clip" style="max-width:280px;">
+                                        <template v-if="(u.types || []).includes('live')">
+                                            <span class="sub-chip home"
+                                                  :title="'首页固定账号（陈泽- / 陈泽陈泽 / 活着不玩不如死），随实时推送总开关自动订阅' + (u.only_home_streamers ? '，当前仅推送陈泽主账号' : '')">首页账号</span>
+                                            <span v-for="n in u.subscribed_names" :key="n"
+                                                  class="sub-chip named"
+                                                  v-text="n"></span>
+                                        </template>
+                                        <span v-else class="text-faint fs-12">未开启推送</span>
+                                    </td>
+                                    <td>
+                                        <span class="bold num" :class="u.credit_count > 0 ? 'text-ok' : 'text-faint'"
+                                              v-text="u.credit_count"></span>
+                                        <span class="text-faint fs-12"> / <span v-text="summary.max_credits"></span></span>
+                                    </td>
+                                    <td>
+                                        <span v-if="u.dnd_mode" class="text-warn" v-text="u.dnd_start + ' - ' + u.dnd_end"></span>
+                                        <span v-else class="text-faint">关闭</span>
+                                    </td>
+                                    <td>
+                                        <span :class="u.only_home_streamers ? 'text-muted' : 'text-faint'"
+                                              v-text="u.only_home_streamers ? '是' : '否'"></span>
+                                    </td>
+                                    <td class="text-muted" style="white-space:nowrap;" v-text="fmtTime(u.updated_at)"></td>
+                                    <td class="td-r" style="white-space:nowrap;">
+                                        <button @click="testPush(u)" class="link-action">测试推送</button>
+                                        <button @click="openEditModal(u)" class="link-action">编辑</button>
+                                        <button @click="deleteUser(u)" class="link-action is-danger">删除</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 订阅主播 -->
+                <div v-if="tab==='by-streamer'" class="card">
+                    <div class="card-head">
+                        <h2>订阅主播查询</h2>
+                        <select class="select inline-edit-input" style="width:280px;" v-model="streamerFilter">
+                            <option value="">选择主播…</option>
+                            <option v-for="st in streamers" :key="st.id" :value="st.id"
+                                    v-text="st.name + (homeIds.includes(String(st.id)) ? '·首页' : '') + '（' + st.id + '）'"></option>
+                        </select>
+                    </div>
+                    <div v-if="!streamerFilter" class="empty-block">请先选择主播</div>
+                    <div v-else>
+                        <div class="fs-13 text-muted" style="padding:14px 20px 0;">
+                            <template v-if="homeIds.includes(String(streamerFilter))">
+                                首页账号 <span class="bold" v-text="'（' + streamerName(streamerFilter) + '·首页，自动订阅）'"></span>
+                                当前可推送的用户共 <span class="bold text-accent num" v-text="usersOfStreamer.length"></span> 人
+                            </template>
+                            <template v-else>
+                                订阅了 <span class="bold" v-text="streamerName(streamerFilter)"></span>
+                                的用户共 <span class="bold text-accent num" v-text="usersOfStreamer.length"></span> 人
+                            </template>
+                        </div>
+                        <div class="table-wrap" style="margin-top:10px;">
+                            <table class="table">
+                                <thead>
+                                    <tr>
+                                        <th>OpenID</th>
+                                        <th>提醒类型</th>
+                                        <th>通知额度</th>
+                                        <th>免打扰</th>
+                                        <th>更新时间</th>
+                                        <th class="th-r">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-if="usersOfStreamer.length === 0">
+                                        <td colspan="6" class="empty-state">暂无用户订阅该主播</td>
+                                    </tr>
+                                    <tr v-for="u in usersOfStreamer" :key="u.openid">
+                                        <td>
+                                            <div class="clip bold fs-13" v-if="u.nickname" v-text="u.nickname"></div>
+                                            <div class="mono text-faint" v-text="u.openid"></div>
+                                        </td>
+                                        <td>
+                                            <span v-for="t in u.types" :key="t" class="chip is-on" style="margin-right:4px;"
+                                                  v-text="typeName(t)"></span>
+                                            <span v-if="!u.types.length" class="text-faint">未开启</span>
+                                        </td>
+                                        <td class="bold num" v-text="u.credit_count"></td>
+                                        <td>
+                                            <span v-if="u.dnd_mode" class="text-warn" v-text="u.dnd_start + ' - ' + u.dnd_end"></span>
+                                            <span v-else class="text-faint">关闭</span>
+                                        </td>
+                                        <td class="text-muted" style="white-space:nowrap;" v-text="fmtTime(u.updated_at)"></td>
+                                        <td class="td-r" style="white-space:nowrap;">
+                                            <button v-if="!homeIds.includes(String(streamerFilter))"
+                                                    @click="removeStreamerSub(u, streamerFilter)"
+                                                    class="link-action is-danger">取消该订阅</button>
+                                            <span v-else class="text-faint fs-12">自动订阅</span>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 提醒类型全局开关 -->
+                <div v-if="tab==='global-types'" class="card">
+                    <div class="card-head">
+                        <div>
+                            <h2>提醒类型总开关</h2>
+                            <div class="head-note">关闭某类提醒后立即生效：所有用户都不再收到该类推送，小程序端对应功能同步禁用。与单个用户的开关相互独立。</div>
+                        </div>
+                    </div>
+                    <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;padding-bottom:6px;">
+                        <div v-for="(name, key) in typeNames" :key="key"
+                             :class="['flag-card', (flags[key] !== false) ? 'on' : 'off']">
+                            <div class="min-w-0">
+                                <div class="bold" v-text="name"></div>
+                                <div class="fs-13 f-state" :class="(flags[key] !== false) ? 'on' : 'off'"
+                                     v-text="(flags[key] !== false) ? '已启用' : '已禁用'"></div>
+                                <div class="fs-12 text-faint mt-1">
+                                    用户自行开启 <span v-text="typeGlobalCount(key)"></span> 人
+                                </div>
+                            </div>
+                            <label class="toggle">
+                                <input type="checkbox" :checked="flags[key] !== false"
+                                       @change="toggleFlag(key, $event.target.checked)">
+                                <span class="track"></span>
                             </label>
                         </div>
                     </div>
-                    <div>
-                        <label class="inline-flex items-center cursor-pointer text-sm font-medium text-gray-700">
-                            <input type="checkbox" v-model="form.dnd_mode" class="mr-2">开启免打扰
-                        </label>
-                        <div v-if="form.dnd_mode" class="grid grid-cols-2 gap-4 mt-2">
-                            <div>
-                                <label class="block text-xs text-gray-500 mb-1">开始</label>
-                                <input v-model="form.dnd_start" type="time"
-                                       class="w-full px-3 py-2 border rounded-lg focus:outline-none">
+
+                    <!-- 礼物采集总开关 -->
+                    <div class="card-body" style="padding-top:6px;">
+                        <div :class="['flag-card', giftCollect ? 'on' : 'off']">
+                            <div class="min-w-0">
+                                <div class="bold">礼物采集（除首页账号）</div>
+                                <div class="fs-13 f-state" :class="giftCollect ? 'on' : 'off'"
+                                     v-text="giftCollect ? '采集中' : '已停止采集'"></div>
+                                <div class="fs-12 text-faint mt-1" style="line-height:1.6;">关闭后除首页三账号外的所有直播间不再记录礼物：贡献榜/礼物明细不再产生，礼物推送同步停止；小程序场次页贡献榜空态显示「该账号已关闭礼物采集」。首页三账号由下方独立开关控制。</div>
                             </div>
-                            <div>
-                                <label class="block text-xs text-gray-500 mb-1">结束</label>
-                                <input v-model="form.dnd_end" type="time"
-                                       class="w-full px-3 py-2 border rounded-lg focus:outline-none">
-                            </div>
+                            <label class="toggle">
+                                <input type="checkbox" :checked="giftCollect" @change="toggleGiftCollect($event.target.checked)">
+                                <span class="track"></span>
+                            </label>
                         </div>
                     </div>
-                    <p v-if="modalError" class="text-sm text-red-600" v-text="modalError"></p>
+
+                    <!-- 礼物采集独立开关 -->
+                    <div class="card-body" style="padding-top:0;">
+                        <div :class="['flag-card', giftCollectHome ? 'on' : 'off']">
+                            <div class="min-w-0">
+                                <div class="bold">礼物采集（首页三账号）</div>
+                                <div class="fs-13 f-state" :class="giftCollectHome ? 'on' : 'off'"
+                                     v-text="giftCollectHome ? '采集中' : '已停止采集'"></div>
+                                <div class="fs-12 text-faint mt-1">独立控制首页三账号的礼物采集，与上方总开关互不影响。</div>
+                            </div>
+                            <label class="toggle">
+                                <input type="checkbox" :checked="giftCollectHome" @change="toggleGiftCollectHome($event.target.checked)">
+                                <span class="track"></span>
+                            </label>
+                        </div>
+                        <div class="fs-12 text-faint mt-2">开关状态保存在服务器 feature_flags.json，重启不丢失。</div>
+                    </div>
+
+                    <!-- 自定义通知发送 -->
+                    <div class="card-body" style="padding-top:0;">
+                        <div class="custom-card">
+                            <div class="bold fs-13 mb-2">📢 自定义通知发送</div>
+                            <div class="form-row cols-2">
+                                <div class="field">
+                                    <label>任务名（通知标题，最长 20 字）</label>
+                                    <input class="input" v-model="customNotifyTitle" maxlength="20" placeholder="例如：重要通知">
+                                </div>
+                                <div class="field">
+                                    <label>描述（通知正文，最长 20 字）</label>
+                                    <input class="input" v-model="customNotifyDesc" maxlength="20" placeholder="例如：今晚 8 点开播">
+                                </div>
+                            </div>
+                            <button @click="sendCustomNotify" :disabled="customNotifySending"
+                                    class="btn btn-primary mt-2" style="width:100%;">
+                                <span v-text="customNotifySending ? '发送中…' : '发送'"></span>
+                            </button>
+                            <div class="field mt-2">
+                                <label>指定 openid（多个用逗号分隔，留空发全部推送用户）</label>
+                                <input class="input mono" v-model="customNotifyOpenids" placeholder="oZ88Ex...">
+                            </div>
+                            <div v-if="customNotifyResult" class="fs-12 mt-1"
+                                 :class="customNotifyResult.ok ? 'text-ok' : 'text-danger'"
+                                 v-text="customNotifyResult"></div>
+                        </div>
+                    </div>
                 </div>
-                <div class="px-6 py-4 border-t flex justify-end gap-3">
-                    <button @click="closeModal"
-                            class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-300 transition-all">取消</button>
-                    <button @click="saveUser" :disabled="saving"
-                            class="px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition-all disabled:opacity-50"
-                            v-text="saving ? '保存中…' : '保存'"></button>
+
+                <!-- 行为监控 -->
+                <div v-if="tab==='behavior'" class="card">
+                    <div class="card-head">
+                        <div>
+                            <h2>行为监控</h2>
+                            <div class="head-note">被监控用户在勾选的直播间内发生勾选的行为（弹幕/连麦/礼物）时，向开启了对应提醒的用户推送通知；人脸检测也仅在勾选的直播间内进行。勾选「隐藏」的直播间不在后台首页和小程序中展示，仅此处可见。</div>
+                        </div>
+                    </div>
+
+                    <!-- 被监控用户 -->
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <h3 class="bold mb-2" style="font-size:14.5px;">被监控用户</h3>
+                        <div class="flex flex-wrap gap-2 items-center mb-2">
+                            <input class="input inline-edit-input" style="width:270px;" v-model="behaviorLookup.kw"
+                                   placeholder="输入昵称搜索真实用户ID（抖音号无效）">
+                            <button @click="searchBehaviorUser" class="btn btn-primary btn-sm">搜索</button>
+                            <input class="input inline-edit-input" style="width:200px;" v-model="behaviorUserInput.id"
+                                   placeholder="用户ID（可留空自动取）">
+                            <input class="input inline-edit-input" style="width:160px;" v-model="behaviorUserInput.name"
+                                   placeholder="昵称（可选）">
+                            <button @click="addBehaviorUser" class="btn btn-ok btn-sm">添加</button>
+                        </div>
+                        <div v-if="behaviorLookup.list.length" class="mb-2" style="border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;">
+                            <div v-for="c in behaviorLookup.list" :key="c.id"
+                                 class="pick-row flex items-center justify-between"
+                                 style="padding:8px 12px;"
+                                 @click="pickBehaviorUser(c)">
+                                <span class="fs-13">
+                                    <span class="bold" v-text="c.name"></span>
+                                    <span class="text-faint fs-12" style="margin-left:8px;" v-text="c.id"></span>
+                                </span>
+                                <span class="fs-12 text-faint" v-text="c.count + ' 条弹幕'"></span>
+                            </div>
+                        </div>
+                        <p class="fs-12 text-faint mb-2">监控用的ID是消息内的数字用户ID（非主页抖音号）。输入昵称搜索该用户在监控直播间的历史弹幕，点击结果自动填入。</p>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <span v-for="u in behavior.users" :key="u.id"
+                                  class="chip is-on" style="padding:5px 6px 5px 12px;font-size:13px;">
+                                <span v-text="u.name || u.id"></span>
+                                <button @click="removeBehaviorUser(u)" class="remove-btn">×</button>
+                            </span>
+                            <span v-if="!behavior.users.length" class="text-faint fs-13">暂无，请添加</span>
+                        </div>
+                    </div>
+
+                    <!-- 被监控直播间 -->
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <h3 class="bold mb-2" style="font-size:14.5px;">被监控直播间</h3>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;">
+                            <label v-for="r in behavior.rooms" :key="r.id"
+                                   class="flex items-center justify-between"
+                                   style="padding:9px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);font-size:13.5px;cursor:pointer;"
+                                   :style="r.watched ? 'border-color:var(--accent-line);background:var(--accent-soft);' : ''">
+                                <label class="flex items-center" style="gap:7px;cursor:pointer;">
+                                    <input type="checkbox" :checked="r.watched" @change="toggleWatchRoom(r, $event.target.checked)">
+                                    <span class="bold" v-text="r.name"></span>
+                                    <span class="text-faint fs-12" v-text="r.id"></span>
+                                </label>
+                                <label class="flex items-center fs-12 text-muted" style="gap:4px;cursor:pointer;">
+                                    <input type="checkbox" :checked="r.hidden" @change="toggleRoomHidden(r, $event.target.checked)">
+                                    隐藏
+                                </label>
+                            </label>
+                        </div>
+                        <p class="fs-12 text-faint mt-2">勾选 = 加入被监控直播间；「隐藏」= 不在后台首页和小程序展示。</p>
+                    </div>
+
+                    <!-- 监控行为 -->
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <h3 class="bold mb-2" style="font-size:14.5px;">监控行为</h3>
+                        <div class="flex flex-wrap gap-2">
+                            <label v-for="(name, key) in behavior.event_names" :key="key"
+                                   :class="['check-item', behavior.events.includes(key) ? 'on' : '']">
+                                <input type="checkbox" :checked="behavior.events.includes(key)"
+                                       @change="toggleBehaviorEvent(key, $event.target.checked)">
+                                <span v-text="name"></span>
+                            </label>
+                        </div>
+                        <p class="fs-12 text-faint mt-2">行为发生即推送（不受「仅推送陈泽主账号」和订阅主播过滤限制，但受提醒类型总开关、用户提醒开关和额度限制）。连麦提醒来自直播房间 WS 消息流的成员事件，被监控用户在被监控直播间上麦即触发。</p>
+                    </div>
+
+                    <!-- 事件记录列表 -->
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                            <h3 class="bold" style="font-size:14.5px;">事件记录（最近 50 条）</h3>
+                            <select class="select inline-edit-input" style="width:140px;" v-model="eventTypeFilter" @change="loadBehaviorEvents">
+                                <option value="">全部类型</option>
+                                <option value="chat">弹幕</option>
+                                <option value="gift">礼物</option>
+                                <option value="mic">连麦</option>
+                            </select>
+                        </div>
+                        <div class="table-wrap" style="border:1px solid var(--line);border-radius:var(--radius-sm);">
+                            <table class="table">
+                                <thead>
+                                    <tr>
+                                        <th>时间</th>
+                                        <th>类型</th>
+                                        <th>用户</th>
+                                        <th>直播间</th>
+                                        <th>内容</th>
+                                        <th class="th-r">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-if="behaviorEvents.length === 0">
+                                        <td colspan="6" class="empty-state">暂无事件记录</td>
+                                    </tr>
+                                    <tr v-for="ev in behaviorEvents" :key="ev.ts">
+                                        <td class="text-muted" style="white-space:nowrap;" v-text="fmtTime(ev.ts)"></td>
+                                        <td><span class="badge is-ok" v-text="behavior.event_names[ev.etype] || typeNames[ev.etype] || ev.etype"></span></td>
+                                        <td v-text="ev.user"></td>
+                                        <td v-text="ev.room"></td>
+                                        <td class="clip" style="max-width:260px;" v-text="ev.content"></td>
+                                        <td class="td-r">
+                                            <button @click="deleteBehaviorEvent(ev)" class="link-action is-danger">删除</button>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- 清除行为事件记录 -->
+                    <div class="card-body">
+                        <h3 class="bold mb-2" style="font-size:14.5px;">清除事件记录</h3>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <select class="select inline-edit-input" style="width:150px;" v-model="clearEventType">
+                                <option value="">全部类型</option>
+                                <option v-for="(name, key) in behavior.event_names" :key="key" :value="key" v-text="name"></option>
+                            </select>
+                            <button @click="clearBehaviorEvents" class="btn btn-danger btn-sm">清除事件记录</button>
+                        </div>
+                        <p class="fs-12 text-faint mt-2">清除的是行为监控的事件记录（小程序运行日志展示用），不影响监控运行。</p>
+                    </div>
                 </div>
-            </div>
+
+                <!-- 推送日志 -->
+                <div v-if="tab==='logs'" class="card">
+                    <div class="card-head">
+                        <h2>推送日志</h2>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <select class="select inline-edit-input" style="width:130px;" v-model="clearLogType">
+                                <option value="">全部类型</option>
+                                <option v-for="(name, key) in typeNames" :key="key" :value="key" v-text="name"></option>
+                            </select>
+                            <button @click="clearPushLogs" class="btn btn-danger-ghost btn-sm">清除日志</button>
+                            <input class="input inline-edit-input" style="width:200px;" v-model="logFilter.openid" placeholder="openid">
+                            <select class="select inline-edit-input" style="width:120px;" v-model="logFilter.success">
+                                <option value="all">全部状态</option>
+                                <option value="1">仅成功</option>
+                                <option value="0">仅失败</option>
+                            </select>
+                            <button @click="loadLogs" class="btn btn-primary btn-sm">查询</button>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>时间</th>
+                                    <th>OpenID</th>
+                                    <th>类型</th>
+                                    <th>来源</th>
+                                    <th>主播</th>
+                                    <th>结果</th>
+                                    <th>错误信息</th>
+                                    <th class="th-r">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="logs.length === 0">
+                                    <td colspan="8" class="empty-state">暂无推送记录</td>
+                                </tr>
+                                <tr v-for="(l, i) in logs" :key="i">
+                                    <td class="text-muted" style="white-space:nowrap;" v-text="fmtTime(l.ts)"></td>
+                                    <td class="mono text-faint" v-text="l.openid"></td>
+                                    <td><span class="badge is-accent" v-text="typeName(l.etype)"></span></td>
+                                    <td class="text-muted" v-text="l.source === 'test' ? '手动测试' : '事件触发'"></td>
+                                    <td class="text-muted" v-text="l.streamer || '-'"></td>
+                                    <td>
+                                        <span v-if="l.success" class="bold text-ok">成功</span>
+                                        <span v-else class="bold text-danger">失败</span>
+                                    </td>
+                                    <td class="fs-12 text-faint clip" style="max-width:220px;"
+                                        v-text="l.success ? '-' : ((l.errcode || '') + ' ' + (l.errmsg || ''))"></td>
+                                    <td class="td-r">
+                                        <button @click="deletePushLog(l)" class="link-action is-danger">删除</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 新增/编辑弹窗 -->
+                <div v-if="showModal" class="modal-overlay" @click.self="closeModal">
+                    <div class="modal-box" style="max-width:560px;">
+                        <div class="modal-head">
+                            <h3 v-text="modalMode === 'create' ? '新增订阅用户' : '编辑订阅用户'"></h3>
+                            <button class="modal-close" @click="closeModal">&times;</button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="field mb-3">
+                                <label>OpenID</label>
+                                <input class="input mono" v-model.trim="form.openid" :disabled="modalMode === 'edit'"
+                                       placeholder="用户的微信 openid">
+                            </div>
+                            <div class="field mb-3">
+                                <label>提醒类型</label>
+                                <div class="flex flex-wrap gap-2">
+                                    <label v-for="(name, key) in typeNames" :key="key"
+                                           :class="['check-item', form.types.includes(key) ? 'on' : '']">
+                                        <input type="checkbox" :value="key" v-model="form.types">
+                                        <span v-text="name"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="form-row cols-2 mb-3">
+                                <div class="field">
+                                    <label>通知额度（0-<span v-text="summary.max_credits"></span>）</label>
+                                    <input class="input" v-model.number="form.credit_count" type="number" min="0" :max="summary.max_credits">
+                                </div>
+                                <div class="field">
+                                    <label>仅推送陈泽主账号</label>
+                                    <select class="select" v-model="form.only_home_streamers">
+                                        <option :value="true">是（只推送陈泽-）</option>
+                                        <option :value="false">否（首页账号全推送）</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="field mb-3">
+                                <label>订阅主播（仅对非首页主播生效；不选 = 推送全部非首页主播）</label>
+                                <div class="flex flex-wrap gap-2">
+                                    <label v-for="st in streamers" :key="st.id"
+                                           class="check-item"
+                                           :class="isHomeStreamer(st) ? '' : (form.subscribed_ids.includes(st.id) ? 'on' : '')"
+                                           :style="isHomeStreamer(st) ? 'opacity:.55;cursor:not-allowed;' : ''"
+                                           :title="isHomeStreamer(st) ? '首页固定账号：跟随实时推送总开关自动订阅，不受此处勾选影响' : ''">
+                                        <input type="checkbox" :value="st.id" v-model="form.subscribed_ids" :disabled="isHomeStreamer(st)">
+                                        <span v-text="st.name + (isHomeStreamer(st) ? '·首页' : '')"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label class="check-item" :class="form.dnd_mode ? 'on' : ''" style="align-self:flex-start;">
+                                    <input type="checkbox" v-model="form.dnd_mode">开启免打扰
+                                </label>
+                                <div v-if="form.dnd_mode" class="form-row cols-2 mt-2">
+                                    <div class="field">
+                                        <label>开始</label>
+                                        <input class="input" v-model="form.dnd_start" type="time">
+                                    </div>
+                                    <div class="field">
+                                        <label>结束</label>
+                                        <input class="input" v-model="form.dnd_end" type="time">
+                                    </div>
+                                </div>
+                            </div>
+                            <p v-if="modalError" class="fs-13 text-danger" v-text="modalError"></p>
+                        </div>
+                        <div class="modal-foot">
+                            <button @click="closeModal" class="btn btn-ghost">取消</button>
+                            <button @click="saveUser" :disabled="saving" class="btn btn-primary"
+                                    v-text="saving ? '保存中…' : '保存'"></button>
+                        </div>
+                    </div>
+                </div>
+            </main>
         </div>
     </div>
 

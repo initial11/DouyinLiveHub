@@ -3,977 +3,697 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>直播数据统计</title>
+    <title>数据统计 - 观星台控制台</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="shortcut icon" type="image/svg+xml" href="/favicon.ico">
-    <script src="https://cdn.jsdelivr.net/npm/vue@2.6.14"></script>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <script src="/static/js/vue.min.js"></script>
+    <link rel="stylesheet" href="/static/panel.css">
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
     <style>
-        [v-cloak] {
-            display: none !important;
-        }
-        :root {
-            --ink: #111827;
-            --muted: #6b7280;
-            --line: #e5e7eb;
-            --surface: #ffffff;
-            --page: #f3f4f6;
-            --blue: #2563eb;
-            --teal: #0f766e;
-            --amber: #d97706;
-            --rose: #dc2626;
-        }
-        body {
-            background:
-                radial-gradient(circle at 18% -8%, rgba(37, 99, 235, 0.10), transparent 30%),
-                radial-gradient(circle at 82% 0%, rgba(15, 118, 110, 0.08), transparent 28%),
-                var(--page);
-            color: var(--ink);
-        }
-        .page-shell {
-            max-width: 1440px;
-        }
-        .topbar {
-            border-bottom: 1px solid rgba(229, 231, 235, 0.9);
-            padding-bottom: 18px;
-        }
-        .dashboard-panel {
-            background: rgba(255, 255, 255, 0.96);
-            border: 1px solid rgba(229, 231, 235, 0.95);
-            border-radius: 8px;
-            box-shadow: 0 10px 26px rgba(15, 23, 42, 0.06);
-        }
-        .filter-panel {
-            background: rgba(255, 255, 255, 0.94);
-            border: 1px solid rgba(229, 231, 235, 0.9);
-            border-radius: 8px;
-            box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
-        }
-        .metric-card {
-            min-height: 116px;
-            background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
-            border: 1px solid rgba(229, 231, 235, 0.95);
-            border-radius: 8px;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
-        }
-        .metric-card::before {
-            content: "";
-            display: block;
-            width: 32px;
-            height: 3px;
-            border-radius: 999px;
-            margin-bottom: 14px;
-            background: var(--metric-accent, var(--blue));
-        }
-        .metric-value {
-            font-variant-numeric: tabular-nums;
-            line-height: 1;
-            white-space: nowrap;
-        }
-        .metric-unit {
-            white-space: nowrap;
-        }
         .trend-chart-frame {
-            height: 190px;
-            background:
-                linear-gradient(180deg, rgba(248, 250, 252, 0.88), rgba(255, 255, 255, 0.96));
-        }
-        .trend-chart-canvas {
-            width: 100%;
-            height: 100%;
-        }
-        .dashboard-table {
-            max-height: 460px;
-            overflow: auto;
-        }
-        .metric-chip {
-            border: 1px solid rgba(229, 231, 235, 0.92);
-            background: #f9fafb;
-            border-radius: 8px;
-        }
-        .chart-tab {
-            min-width: 64px;
-        }
-        .chart-zero-state {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            pointer-events: none;
-        }
-        .chart-zero-state > div {
-            background: rgba(255, 255, 255, 0.86);
-            border: 1px solid rgba(229, 231, 235, 0.9);
-            border-radius: 8px;
-            padding: 10px 14px;
-            color: #6b7280;
-            font-size: 13px;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
-        }
-        .table-panel {
-            background: #fff;
-            border: 1px solid rgba(229, 231, 235, 0.95);
-            border-radius: 8px;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
-        }
-        .table-panel-header {
-            background: linear-gradient(180deg, #ffffff 0%, #f9fafb 100%);
-        }
-        .empty-panel {
-            min-height: 280px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            background:
-                linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
-            border: 1px solid rgba(229, 231, 235, 0.95);
-            border-radius: 8px;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
-        }
-        .soft-button {
-            border-radius: 8px;
-        }
-        @media (max-width: 640px) {
-            .trend-chart-frame {
-                height: 170px;
-            }
-            .dashboard-table {
-                max-height: 420px;
-            }
-        }
-        .modal-overlay,
-        .user-modal-overlay {
-            position: fixed;
-            inset: 0;
-            z-index: 50;
-            background: rgba(17, 24, 39, 0.55);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 24px;
-        }
-        .modal-content,
-        .user-modal-content {
-            width: min(1120px, 100%);
-            max-height: 90vh;
-            overflow: auto;
-            background: white;
-            border-radius: 8px;
-            box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
-        }
-        .user-avatar-large {
-            width: 64px;
-            height: 64px;
-            border-radius: 9999px;
-            object-fit: cover;
-            background: #e5e7eb;
-        }
-        .user-avatar-fallback {
-            background: linear-gradient(135deg, #fbbf24, #ec4899);
-            color: white;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-        }
-        .user-header {
-            padding: 24px;
-            color: white;
-            background: linear-gradient(135deg, #2563eb, #0f766e);
-        }
-        .user-tab-button {
-            padding: 12px 16px;
-            font-size: 14px;
-            font-weight: 600;
-            color: #4b5563;
-            background: white;
-        }
-        .user-tab-button.active {
-            color: #2563eb;
-            border-bottom: 2px solid #2563eb;
-        }
-        .user-stat-chips {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 8px;
-            margin-top: 16px;
-        }
-        @media (max-width: 480px) {
-            .user-stat-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-        .user-stat-chip {
-            background: rgba(0, 0, 0, 0.22);
-            border-radius: 8px;
-            padding: 8px 12px 10px;
-            text-align: center;
-            color: white;
+            height: 220px;
+            border: 1px solid var(--line-2);
+            border-radius: var(--radius-sm);
+            background: linear-gradient(180deg, #fafbff, #ffffff);
             position: relative;
             overflow: hidden;
         }
-        .user-stat-chip::after {
-            content: '';
-            position: absolute;
-            left: 10px;
-            right: 10px;
-            bottom: 0;
-            height: 2px;
-            background: var(--chip-accent, transparent);
-            border-radius: 1px;
+
+        .trend-chart-canvas { width: 100%; height: 100%; }
+
+        .scroll-area { max-height: 460px; overflow: auto; }
+        .scroll-list { max-height: 380px; overflow-y: auto; }
+
+        .chip-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        @media (max-width: 640px) { .chip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+        .metric-chip {
+            padding: 10px 14px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: #f8f9fd;
         }
-        .user-stat-chip[data-chip="messages"] { --chip-accent: #93c5fd; }
-        .user-stat-chip[data-chip="chat"] { --chip-accent: #67e8f9; }
-        .user-stat-chip[data-chip="gift"] { --chip-accent: #f9a8d4; }
-        .user-stat-chip[data-chip="like"] { --chip-accent: #fb7185; }
-        .user-stat-chip[data-chip="like"] .user-stat-chip-value { color: #fecdd3; }
-        .user-stat-chip-label {
-            font-size: 11px;
-            color: rgba(255, 255, 255, 0.75);
-            margin-bottom: 2px;
-            letter-spacing: 0.5px;
-        }
-        .user-stat-chip-value {
-            font-size: 18px;
+
+        .metric-chip .chip-label { color: var(--muted); font-size: 12px; }
+        .metric-chip .chip-value { margin-top: 3px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+        .seg-group { display: flex; flex-wrap: wrap; gap: 6px; }
+        .seg-btn {
+            padding: 8px 14px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            color: var(--ink-2);
+            font-size: 13px;
             font-weight: 700;
-            line-height: 1.2;
-        }
-        .user-messages-body {
-            min-height: 260px;
-        }
-        .user-messages-placeholder {
-            min-height: 220px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .user-message-card {
-            padding: 12px;
-            border-radius: 8px;
-        }
-        .user-chat-card {
-            background: #f9fafb;
-        }
-        .user-gift-card {
-            background: #fff7ed;
-        }
-        .tab-btn {
-            padding: 10px 0;
-            color: #6b7280;
-            border-bottom: 2px solid transparent;
-        }
-        .tab-btn.active {
-            color: #2563eb;
-            border-bottom-color: #2563eb;
-        }
-        .clickable-user {
             cursor: pointer;
+            transition: all 0.14s ease;
         }
-        .clickable-user:hover {
-            text-decoration: underline;
+        .seg-btn:hover { border-color: var(--accent-line); color: var(--accent); }
+        .seg-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 5px 12px rgba(79,110,247,.28); }
+
+        /* 用户消息弹窗头部 */
+        .user-header { position: sticky; top: 0; z-index: 2; padding: 22px 22px 18px; color: #fff;
+            background: linear-gradient(135deg, #4f6ef7 0%, #7c4df0 100%); }
+        .user-avatar-large { width: 58px; height: 58px; border-radius: 999px; object-fit: cover; border: 2px solid rgba(255,255,255,.4); }
+        .user-avatar-fallback { display: flex; align-items: center; justify-content: center;
+            background: rgba(255,255,255,.2); font-size: 22px; font-weight: 800; }
+        .user-stat-chips { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin-top: 14px; }
+        @media (max-width: 480px) { .user-stat-chips { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+        .user-stat-chip { padding: 8px 10px 10px; border-radius: 10px; background: rgba(255,255,255,.14); text-align: center; }
+        .user-stat-chip-label { font-size: 11px; color: rgba(255,255,255,.72); }
+        .user-stat-chip-value { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+        .user-tab-btn { flex: 1; padding: 12px 8px; border: 0; background: transparent; color: var(--muted);
+            font-size: 13.5px; font-weight: 700; cursor: pointer; border-bottom: 2px solid transparent; }
+        .user-tab-btn.active { color: var(--accent-strong); border-bottom-color: var(--accent); }
+
+        .user-message-card { padding: 11px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); }
+        .user-chat-card { background: #f8f9fd; }
+        .user-gift-card { background: #fff9f0; border-color: #f3ddb0; }
+
+        .search-dropdown {
+            position: absolute; left: 0; right: 0; top: 100%;
+            margin-top: 6px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            box-shadow: var(--shadow-lg);
+            overflow: hidden;
+            z-index: 30;
         }
+        .search-result {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            width: 100%; padding: 9px 12px;
+            border: 0; border-bottom: 1px solid var(--line-2);
+            background: var(--surface); text-align: left; cursor: pointer;
+        }
+        .search-result:hover { background: var(--accent-soft); }
+        .search-result:last-of-type { border-bottom: 0; }
     </style>
 </head>
-<body data-admin-prefix="{{ admin_prefix }}" class="bg-gray-100 min-h-screen">
-    <div id="app" v-cloak class="page-shell mx-auto px-4 py-6 lg:py-8">
-        <!-- 头部 -->
-        <div class="topbar flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
-            <div>
-                <h1 class="text-2xl font-bold text-gray-900">直播数据统计</h1>
-                <p class="text-sm text-gray-500 mt-1">查看场次表现、互动走势和用户排行</p>
-            </div>
-            <div class="flex gap-2">
-                <a href="{{ admin_prefix }}" class="px-4 py-2 bg-white text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 text-sm">
-                    返回首页
-                </a>
-                <a href="/logout" class="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 text-sm">
-                    退出登录
-                </a>
-            </div>
-        </div>
-
-        <!-- 筛选条件 -->
-        <div class="filter-panel p-5 mb-6">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div class="lg:col-span-3">
-                    <label class="block text-xs font-medium text-gray-600 mb-1">统计范围</label>
-                    <select
-                        v-model="selectedRoomId"
-                        @change="loadRoomData"
-                        class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm bg-white">
-                        <option value="">全部房间</option>
-                        {% raw %}
-                        <option v-for="room in rooms" :key="room.live_id" :value="room.live_id">
-                            {{ room.anchor_name || room.live_id }} ({{ room.live_id }}){{ room.is_archived ? ' - 已归档' : '' }}
-                        </option>
-                        {% endraw %}
-                    </select>
+<body data-admin-prefix="{{ admin_prefix }}">
+    <div id="app" v-cloak>
+        <div class="layout">
+                        <aside class="sidebar">
+                <div class="sidebar-brand">
+                    <div class="brand-mark">✦</div>
+                    <div class="brand-name">观星台</div>
                 </div>
+                <nav class="sidebar-nav">
+                    <a class="nav-item" href="{{ admin_prefix }}">
+                        <span class="nav-ico">▦</span>仪表盘<span class="nav-chevron">›</span>
+                    </a>
+                    <a class="nav-item active" href="{{ admin_prefix }}/stats">
+                        <span class="nav-ico">📈</span>数据统计<span class="nav-chevron">⌃</span>
+                    </a>
+                    <a class="nav-item" href="{{ admin_prefix }}/history">
+                        <span class="nav-ico">🗄</span>归档管理<span class="nav-chevron">›</span>
+                    </a>
+                    <a class="nav-item" href="{{ admin_prefix }}/mp-users">
+                        <span class="nav-ico">👥</span>用户管理<span class="nav-chevron">›</span>
+                    </a>
+                </nav>
+                <div class="sidebar-foot">
+                    <div class="promo-card">
+                        <div class="promo-title">实时监控运行中<br>开播·连麦·人脸·弹幕</div>
+                        <div class="promo-sub">命中即推送，一场不多漏</div>
+                        <a href="{{ admin_prefix }}/stats" class="promo-btn">查看数据统计</a>
+                    </div>
+                    <div class="user-chip">
+                        <span class="chip-avatar">R</span>
+                        <div class="user-meta">
+                            <b>root</b>
+                            <span>管理员</span>
+                        </div>
+                        <a href="/logout" class="user-exit" title="退出登录">⏻</a>
+                    </div>
+                </div>
+            </aside>
 
-                <div class="lg:col-span-6">
-                    <label class="block text-xs font-medium text-gray-600 mb-1">统计周期</label>
-                    <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                        <button @click="timeRange='7days'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === '7days' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">近7天</button>
-                        <button @click="timeRange='30days'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === '30days' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">近30天</button>
-                        <button @click="timeRange='month'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === 'month' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">按月份</button>
-                        <button @click="timeRange='year'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === 'year' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">按年份</button>
-                        <button @click="timeRange='total'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === 'total' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">总榜</button>
-                        <button @click="timeRange='custom'; onTimeRangeChange()" :class="['px-3 py-2 rounded-lg text-sm border', timeRange === 'custom' ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50']">自定义</button>
+            <main class="main">
+                <div class="page-head">
+                    <div>
+                        <div class="greet-eyebrow">Hi, <b>root</b>,</div>
+                        <h1>直播数据统计</h1>
+                        <div class="page-desc">查看场次表现、互动走势和用户排行</div>
                     </div>
                 </div>
 
-                <div class="lg:col-span-3 flex items-end">
-                    <button
-                        @click="loadData"
-                        :disabled="loading && hasSearched"
-                        :class="['w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-blue-300 text-sm font-medium shadow-sm']">
-                        <span v-text="loading && hasSearched ? '查询中...' : '查询统计'"></span>
-                    </button>
-                </div>
-            </div>
+                <!-- 筛选条件 -->
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:14px;" class="filters-grid">
+                            <div class="field">
+                                <label>统计范围</label>
+                                <select class="select" v-model="selectedRoomId" @change="loadRoomData">
+                                    <option value="">全部房间</option>
+                                    {% raw %}
+                                    <option v-for="room in rooms" :key="room.live_id" :value="room.live_id">
+                                        {{ room.anchor_name || room.live_id }} ({{ room.live_id }}){{ room.is_archived ? ' - 已归档' : '' }}
+                                    </option>
+                                    {% endraw %}
+                                </select>
+                            </div>
 
-            <div class="mt-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-                <div v-if="timeRange === 'month'" class="md:col-span-3">
-                    <label class="block text-xs font-medium text-gray-600 mb-1">月份</label>
-                    <input v-model="selectedMonth" @change="autoLoadSelectedRoomStats" type="month" class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm">
-                </div>
-                <div v-if="timeRange === 'year'" class="md:col-span-3">
-                    <label class="block text-xs font-medium text-gray-600 mb-1">年份</label>
-                    <input v-model="selectedYear" @change="autoLoadSelectedRoomStats" type="number" min="2000" max="2100" class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm">
-                </div>
-                <template v-if="timeRange === 'custom'">
-                    <div class="md:col-span-3">
-                        <label class="block text-xs font-medium text-gray-600 mb-1">开始日期</label>
-                        <input v-model="customStartDate" @change="autoLoadSelectedRoomStats" type="date" :min="minDate" :max="maxDate" class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm">
-                    </div>
-                    <div class="md:col-span-3">
-                        <label class="block text-xs font-medium text-gray-600 mb-1">结束日期</label>
-                        <input v-model="customEndDate" @change="autoLoadSelectedRoomStats" type="date" :min="minDate" :max="maxDate" class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm">
-                    </div>
-                </template>
+                            <div class="field">
+                                <label>统计周期</label>
+                                <div class="seg-group">
+                                    <button @click="timeRange='7days'; onTimeRangeChange()" :class="['seg-btn', timeRange === '7days' ? 'active' : '']">近7天</button>
+                                    <button @click="timeRange='30days'; onTimeRangeChange()" :class="['seg-btn', timeRange === '30days' ? 'active' : '']">近30天</button>
+                                    <button @click="timeRange='month'; onTimeRangeChange()" :class="['seg-btn', timeRange === 'month' ? 'active' : '']">按月份</button>
+                                    <button @click="timeRange='year'; onTimeRangeChange()" :class="['seg-btn', timeRange === 'year' ? 'active' : '']">按年份</button>
+                                    <button @click="timeRange='total'; onTimeRangeChange()" :class="['seg-btn', timeRange === 'total' ? 'active' : '']">总榜</button>
+                                    <button @click="timeRange='custom'; onTimeRangeChange()" :class="['seg-btn', timeRange === 'custom' ? 'active' : '']">自定义</button>
+                                </div>
+                            </div>
 
-                <div class="md:col-span-6">
-                    <label class="block text-xs font-medium text-gray-600 mb-1">按用户名查消息</label>
-                    <form @submit.prevent="searchStatsUserByName" class="relative">
-                        <input
-                            v-model.trim="userNameSearch"
-                            @focus="userSearchFocused = true"
-                            @blur="setTimeout(() => userSearchFocused = false, 180)"
-                            type="text"
-                            class="w-full min-w-0 pl-9 pr-20 py-2 border rounded-lg focus:outline-none focus:border-blue-500 text-sm"
-                            placeholder="输入用户名自动搜索">
-                        <svg class="absolute left-3 top-2.5 w-4 h-4 text-indigo-500" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M8 4a4 4 0 102.48 7.139l3.69 3.69a1 1 0 101.415-1.414l-3.69-3.69A4 4 0 008 4zM6 8a2 2 0 114 0 2 2 0 01-4 0z"/>
-                        </svg>
-                        <button
-                            type="submit"
-                            :disabled="userSearchLoading"
-                            class="absolute right-1 top-1 px-3 py-1.5 bg-indigo-500 text-white rounded-md hover:bg-indigo-600 disabled:bg-indigo-300 text-xs font-medium">
-                            <span v-text="userSearchLoading ? '搜索中' : '搜索'"></span>
-                        </button>
-
-                        <div v-if="userSearchFocused && (userSearchLoading || userSearchResults.length > 0 || userSearchHasSearched || userSearchError)"
-                             class="absolute left-0 right-0 top-full mt-2 border rounded-lg overflow-hidden bg-white shadow-xl z-40">
-                            <div v-if="userSearchLoading" class="px-3 py-4 text-center text-sm text-gray-400">搜索中...</div>
-                            <div v-else-if="userSearchResults.length > 0" class="max-h-80 overflow-y-auto">
-                                <button
-                                    v-for="user in userSearchResults"
-                                    :key="user.live_id + '_' + user.user_id"
-                                    @mousedown.prevent="selectStatsSearchedUser(user)"
-                                    class="w-full px-3 py-2 flex items-center justify-between hover:bg-indigo-50 border-b last:border-b-0 text-left">
-                                    <div class="flex items-center min-w-0">
-                                        <img v-if="user.user_avatar" :src="user.user_avatar" class="w-8 h-8 rounded-full mr-2 object-cover">
-                                        <div v-else class="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold mr-2"
-                                             v-text="(user.nickname || user.user_id || 'U').substring(0, 1)"></div>
-                                        <div class="min-w-0">
-                                            <div class="text-sm font-medium text-gray-800 truncate" v-text="user.nickname || user.user_id"></div>
-                                            <div class="text-xs text-gray-400 truncate">
-                                                <span v-text="user.anchor_name || user.live_id || '全部房间'"></span>
-                                                <span class="mx-1">·</span>
-                                                <span v-text="'ID: ' + user.user_id"></span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="text-right text-xs text-gray-500 flex-shrink-0 ml-3">
-                                        <div v-text="'消息 ' + formatNumber(user.total_messages || 0)"></div>
-                                        <div class="text-yellow-600" v-text="formatNumber(user.total_value || 0) + ' 钻石'"></div>
-                                    </div>
+                            <div class="field" style="max-width:220px;">
+                                <label>&nbsp;</label>
+                                <button @click="loadData" :disabled="loading && hasSearched" class="btn btn-primary" style="width:100%;">
+                                    <span v-text="loading && hasSearched ? '查询中...' : '查询统计'"></span>
                                 </button>
                             </div>
-                            <div v-else class="px-3 py-4 text-center text-sm" :class="userSearchError ? 'text-red-500' : 'text-gray-400'">
-                                <span v-text="userSearchError || '未找到匹配用户'"></span>
+                        </div>
+
+                        <div class="form-row cols-2 mt-3" style="align-items:end;">
+                            <div v-if="timeRange === 'month'" class="field">
+                                <label>月份</label>
+                                <input class="input" v-model="selectedMonth" @change="autoLoadSelectedRoomStats" type="month">
                             </div>
-                            <div v-if="userSearchResults.length > 0" class="px-3 py-2 bg-gray-50 text-xs text-gray-400">
-                                点击用户查看当前筛选范围内的详细消息
+                            <div v-if="timeRange === 'year'" class="field">
+                                <label>年份</label>
+                                <input class="input" v-model="selectedYear" @change="autoLoadSelectedRoomStats" type="number" min="2000" max="2100">
                             </div>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-
-        {% raw %}
-        <div v-if="hasSearched" class="space-y-6">
-            <section data-dashboard-section="core-metrics" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <article data-metric-card="total-income" class="metric-card p-5" style="--metric-accent: #d97706;">
-                    <div class="text-xs font-medium text-gray-500 mb-4">总收入</div>
-                    <div class="flex items-baseline gap-2 min-w-0">
-                        <span class="metric-value text-2xl font-bold text-gray-900" v-text="formatInteger(stats.total_income)"></span>
-                        <span class="metric-unit text-xs font-semibold text-yellow-600">钻石</span>
-                    </div>
-                    <div class="text-xs text-gray-400 mt-4" title="仅统计本周期内有收入的场次，未产生收入的场次不计入分母">
-                        场均 <span class="text-gray-600" v-text="formatAvgIncome()"></span>
-                    </div>
-                </article>
-
-                <article data-metric-card="total-sessions" class="metric-card p-5" style="--metric-accent: #2563eb;">
-                    <div class="text-xs font-medium text-gray-500 mb-4">直播场次</div>
-                    <div class="flex items-baseline gap-2">
-                        <span class="metric-value text-2xl font-bold text-gray-900" v-text="stats.total_sessions || 0"></span>
-                        <span class="metric-unit text-xs font-semibold text-blue-600">场</span>
-                    </div>
-                    <div class="text-xs text-gray-400 mt-4">直播中 <span class="text-green-600" v-text="stats.live_sessions || 0"></span>，已结束 <span v-text="stats.ended_sessions || 0"></span></div>
-                </article>
-
-                <article data-metric-card="total-gifts" class="metric-card p-5" style="--metric-accent: #db2777;">
-                    <div class="text-xs font-medium text-gray-500 mb-4">总礼物数</div>
-                    <div class="flex items-baseline gap-2">
-                        <span class="metric-value text-2xl font-bold text-gray-900" v-text="formatNumber(stats.total_gift_count)"></span>
-                        <span class="metric-unit text-xs font-semibold text-pink-600">件</span>
-                    </div>
-                    <div class="text-xs text-gray-400 mt-4">弹幕 <span class="text-gray-600" v-text="formatNumber(stats.total_chat_count)"></span></div>
-                </article>
-
-                <article data-metric-card="total-likes" class="metric-card p-5" style="--metric-accent: #dc2626;">
-                    <div class="text-xs font-medium text-gray-500 mb-4">总点赞数</div>
-                    <div class="flex items-baseline gap-2">
-                        <span class="metric-value text-2xl font-bold text-gray-900" v-text="formatNumber(stats.total_like_count)"></span>
-                        <span class="metric-unit text-xs font-semibold text-red-500">次</span>
-                    </div>
-                    <div class="text-xs text-gray-400 mt-4" title="仅统计本周期内有点赞的场次，零点赞场次不计入分母">
-                        场均 <span class="text-gray-600" v-text="formatAvgLikes()"></span>
-                    </div>
-                </article>
-            </section>
-
-            <section class="dashboard-panel p-4">
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <div class="metric-chip px-3 py-2">
-                        <div class="text-xs text-gray-500">峰值观看</div>
-                        <div class="mt-1 font-semibold text-gray-900" v-text="formatNumber(stats.peak_viewer_max)"></div>
-                    </div>
-                    <div class="metric-chip px-3 py-2">
-                        <div class="text-xs text-gray-500">直播时长</div>
-                        <div class="mt-1 flex items-baseline gap-1">
-                            <span class="font-semibold text-gray-900 metric-value" v-text="formatDurationParts(stats.total_duration_seconds).main"></span>
-                            <span class="text-xs text-gray-500 metric-unit" v-text="formatDurationParts(stats.total_duration_seconds).unit"></span>
-                        </div>
-                    </div>
-                    <div class="metric-chip px-3 py-2">
-                        <div class="text-xs text-gray-500">平均时长</div>
-                        <div class="mt-1 flex items-baseline gap-1">
-                            <span class="font-semibold text-gray-900 metric-value" v-text="formatDurationParts(stats.avg_duration_seconds).main"></span>
-                            <span class="text-xs text-gray-500 metric-unit" v-text="formatDurationParts(stats.avg_duration_seconds).unit"></span>
-                        </div>
-                    </div>
-                    <div class="metric-chip px-3 py-2" title="仅统计本周期内有收入的场次，未产生收入的场次不计入分母">
-                        <div class="text-xs text-gray-500">场均收入</div>
-                        <div class="mt-1 font-semibold text-gray-900" v-text="formatAvgIncome()"></div>
-                    </div>
-                </div>
-            </section>
-
-            <section data-dashboard-section="trend-chart" class="dashboard-panel overflow-hidden">
-                <div class="px-5 py-4 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                    <div>
-                        <h2 class="text-base font-bold text-gray-900">趋势分析</h2>
-                        <p class="text-xs text-gray-500 mt-1">按开播日期汇总当前筛选范围内的场次表现</p>
-                    </div>
-                    <div class="grid grid-cols-2 sm:flex gap-2">
-                        <button
-                            v-for="metric in chartMetrics"
-                            :key="metric.key"
-                            @click="selectChartMetric(metric.key)"
-                            :style="chartMetric === metric.key ? { backgroundColor: metric.bg, color: metric.activeText, borderColor: metric.stroke } : {}"
-                            :class="['chart-tab px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors', chartMetric === metric.key ? '' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50']"
-                            v-text="metric.label">
-                        </button>
-                    </div>
-                </div>
-
-                <div class="p-5">
-                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-4">
-                        <div class="lg:col-span-6">
-                            <div class="text-xs text-gray-500" v-text="currentChartMetricConfig().label"></div>
-                            <div class="mt-1 text-2xl font-bold text-gray-900" v-text="formatChartValue(trendTotalValue())"></div>
-                        </div>
-                        <div class="lg:col-span-6 grid grid-cols-3 gap-2">
-                            <div class="metric-chip px-3 py-2">
-                                <div class="text-xs text-gray-500">日期点</div>
-                                <div class="text-sm font-semibold text-gray-900 mt-1" v-text="trendRows().length"></div>
-                            </div>
-                            <div class="metric-chip px-3 py-2">
-                                <div class="text-xs text-gray-500">最高</div>
-                                <div class="text-sm font-semibold text-gray-900 mt-1" v-text="formatChartValue(trendPeakValue())"></div>
-                            </div>
-                            <div class="metric-chip px-3 py-2">
-                                <div class="text-xs text-gray-500">日均</div>
-                                <div class="text-sm font-semibold text-gray-900 mt-1" v-text="formatChartValue(trendAverageValue())"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="trend-chart-frame rounded-lg border border-gray-100 relative overflow-hidden">
-                        <div ref="trendChart" class="trend-chart-canvas"></div>
-                        <div v-if="chartRenderError" class="absolute inset-0 flex items-center justify-center text-sm text-gray-400">
-                            <span v-text="chartRenderError"></span>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section data-dashboard-section="detail-grid" class="grid grid-cols-1 xl:grid-cols-12 gap-6">
-                <div class="xl:col-span-7 table-panel overflow-hidden">
-                    <div class="flex items-center gap-2 px-4 py-3 border-b border-gray-200 bg-gray-50">
-                        <button
-                            @click="setRankTab('gift')"
-                            :class="['soft-button px-3 py-1.5 text-sm font-semibold transition-all',
-                                activeRankTab === 'gift'
-                                    ? 'bg-yellow-500 text-white shadow-sm'
-                                    : 'bg-white text-gray-500 border border-gray-200 hover:bg-yellow-50']">
-                            贡献榜
-                        </button>
-                        <button
-                            @click="setRankTab('like')"
-                            :class="['soft-button px-3 py-1.5 text-sm font-semibold transition-all',
-                                activeRankTab === 'like'
-                                    ? 'bg-red-500 text-white shadow-sm'
-                                    : 'bg-white text-gray-500 border border-gray-200 hover:bg-red-50']">
-                            点赞榜
-                        </button>
-                        <span v-if="activeRankTab === 'like'" class="ml-auto text-xs text-gray-400">
-                            点赞榜仅看累积，不支持时间筛选
-                        </span>
-                    </div>
-                    <div class="table-panel-header px-4 py-3 border-b flex justify-between items-center">
-                        <div>
-                            <h2 class="text-base font-bold text-gray-800" v-text="activeRankTab === 'gift' ? '贡献榜' : '累积点赞榜'"></h2>
-                            <div class="text-xs text-gray-400 mt-1">按当前筛选范围统计</div>
-                        </div>
-                        <span v-if="activeRankTab === 'gift'" class="text-xs text-gray-500">共 {{ contributorPagination.total }} 人</span>
-                        <span v-else class="text-xs text-gray-500">共 {{ likers.length }} 人</span>
-                    </div>
-
-                    <div class="dashboard-table">
-                        <table class="w-full">
-                            <thead class="bg-gray-50 sticky top-0">
-                                <tr v-if="activeRankTab === 'gift'">
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">排名</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">用户</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">礼物</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">弹幕</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">点赞</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">贡献值</th>
-                                </tr>
-                                <tr v-else>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">排名</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">用户</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">所在房间</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">礼物</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">累积点赞</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">粉丝团</th>
-                                </tr>
-                            </thead>
-                            <template v-if="activeRankTab === 'gift'">
-                            <tbody class="divide-y divide-gray-100">
-                                <tr v-if="contributors.length === 0">
-                                    <td colspan="6" class="px-4 py-8 text-center text-gray-400 text-sm">暂无数据</td>
-                                </tr>
-                                <tr v-for="(contributor, index) in contributors" :key="contributor.live_id + '-' + contributor.user_id" class="hover:bg-yellow-50 transition-colors">
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-gray-100 text-gray-600 font-bold text-xs" v-text="(contributorPagination.page - 1) * contributorPagination.page_size + index + 1"></span>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <div class="flex items-center">
-                                            <img v-if="contributor.user_avatar" :src="contributor.user_avatar" class="w-8 h-8 rounded-full mr-2 object-cover">
-                                            <div v-else class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-xs mr-2" v-text="(contributor.nickname || contributor.user_id || '').substring(0, 1)"></div>
-                                            <div class="min-w-0 flex items-center gap-1">
-                                                <div class="text-sm font-medium text-gray-900 truncate clickable-user"
-                                                     @click="openUserMessagesModal(contributor.user_id, contributor.nickname || contributor.user_id, { live_id: contributor.live_id })"
-                                                     v-text="contributor.nickname || contributor.user_id"></div>
-                                                <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" style="height: 18px; object-fit: contain;">
-                                                <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" style="height: 18px; object-fit: contain;">
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600 text-right" v-text="formatNumber(contributor.gift_count)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600 text-right" v-text="formatNumber(contributor.chat_count)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-red-500 text-right" v-text="formatNumber(contributor.like_count || 0)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm font-bold text-yellow-600 text-right" v-text="formatNumber(contributor.contribution_value)"></td>
-                                </tr>
-                            </tbody>
+                            <template v-if="timeRange === 'custom'">
+                                <div class="field">
+                                    <label>开始日期</label>
+                                    <input class="input" v-model="customStartDate" @change="autoLoadSelectedRoomStats" type="date" :min="minDate" :max="maxDate">
+                                </div>
+                                <div class="field">
+                                    <label>结束日期</label>
+                                    <input class="input" v-model="customEndDate" @change="autoLoadSelectedRoomStats" type="date" :min="minDate" :max="maxDate">
+                                </div>
                             </template>
-                            <template v-else>
-                            <tbody class="divide-y divide-gray-100">
-                                <tr v-if="likers.length === 0">
-                                    <td colspan="6" class="text-center py-12 text-gray-400">
-                                        <p v-text="likersLoading ? '加载中...' : '暂无累积点赞数据'"></p>
-                                    </td>
-                                </tr>
-                                <tr v-for="(liker, index) in likers" :key="'like-' + liker.live_id + '-' + liker.user_id" class="hover:bg-red-50 transition-colors">
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-gray-100 text-gray-600 font-bold text-xs" v-text="index + 1"></span>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <div class="flex items-center">
-                                            <img v-if="liker.user_avatar" :src="liker.user_avatar" class="w-8 h-8 rounded-full mr-2 object-cover">
-                                            <div v-else class="w-8 h-8 rounded-full bg-red-100 text-red-600 flex items-center justify-center text-xs font-bold mr-2"
-                                                 v-text="(liker.user_name || liker.user_id || 'U').substring(0, 1)"></div>
-                                            <span class="text-sm font-medium text-gray-900 truncate clickable-user"
-                                                  @click="openLikerMessages(liker)"
-                                                  v-text="liker.user_name || liker.user_id"></span>
-                                        </div>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-500" v-text="liker.anchor_name || liker.live_id"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600 text-right" v-text="formatNumber(liker.gift_count)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-right">
-                                        <span class="font-bold text-red-500" v-text="formatNumber(liker.like_count)"></span>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-right">
-                                        <img v-if="liker.fans_club_level" :src="'/fansclub_img/fansclub_' + liker.fans_club_level + '.png'" style="height: 18px; object-fit: contain; display: inline-block;">
-                                        <span v-else class="text-gray-400 text-xs italic">-</span>
-                                    </td>
-                                </tr>
-                            </tbody>
-                            </template>
-                        </table>
-                    </div>
 
-                    <div v-if="activeRankTab === 'gift' && contributorPagination.total_pages > 1" class="px-4 py-3 border-t flex items-center justify-between bg-gray-50">
-                        <div class="text-xs text-gray-500">
-                            第 <span class="font-medium" v-text="contributorPagination.page"></span> / <span v-text="contributorPagination.total_pages"></span> 页
+                            <div class="field">
+                                <label>按用户名查消息</label>
+                                <form @submit.prevent="searchStatsUserByName" style="position:relative;">
+                                    <input class="input" v-model.trim="userNameSearch"
+                                           @focus="userSearchFocused = true"
+                                           @blur="setTimeout(() => userSearchFocused = false, 180)"
+                                           type="text" placeholder="输入用户名自动搜索" style="padding-right:74px;">
+                                    <button type="submit" :disabled="userSearchLoading"
+                                            class="btn btn-sm btn-soft" style="position:absolute;right:5px;top:4px;">
+                                        <span v-text="userSearchLoading ? '搜索中' : '搜索'"></span>
+                                    </button>
+
+                                    <div v-if="userSearchFocused && (userSearchLoading || userSearchResults.length > 0 || userSearchHasSearched || userSearchError)"
+                                         class="search-dropdown">
+                                        <div v-if="userSearchLoading" class="empty-block" style="min-height:0;padding:18px;">搜索中...</div>
+                                        <div v-else-if="userSearchResults.length > 0" style="max-height:320px;overflow-y:auto;">
+                                            <button v-for="user in userSearchResults"
+                                                    :key="user.live_id + '_' + user.user_id"
+                                                    @mousedown.prevent="selectStatsSearchedUser(user)"
+                                                    class="search-result">
+                                                <div class="flex items-center gap-2 min-w-0">
+                                                    <img v-if="user.user_avatar" :src="user.user_avatar" class="avatar">
+                                                    <div v-else class="avatar-fallback" v-text="(user.nickname || user.user_id || 'U').substring(0, 1)"></div>
+                                                    <div class="min-w-0">
+                                                        <div class="clip bold fs-13" v-text="user.nickname || user.user_id"></div>
+                                                        <div class="clip fs-12 text-faint">
+                                                            <span v-text="user.anchor_name || user.live_id || '全部房间'"></span>
+                                                            <span class="mx-1">·</span>
+                                                            <span v-text="'ID: ' + user.user_id"></span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="fs-12 text-faint" style="text-align:right;flex-shrink:0;">
+                                                    <div v-text="'消息 ' + formatNumber(user.total_messages || 0)"></div>
+                                                    <div class="text-warn" v-text="formatNumber(user.total_value || 0) + ' 钻石'"></div>
+                                                </div>
+                                            </button>
+                                        </div>
+                                        <div v-else class="empty-block" style="min-height:0;padding:18px;">
+                                            <span :class="userSearchError ? 'text-danger' : ''" v-text="userSearchError || '未找到匹配用户'"></span>
+                                        </div>
+                                        <div v-if="userSearchResults.length > 0" class="tip-box" style="border:0;border-radius:0;border-top:1px solid var(--line-2);">
+                                            点击用户查看当前筛选范围内的详细消息
+                                        </div>
+                                    </div>
+                                </form>
+                            </div>
                         </div>
-                        <div class="flex items-center gap-1">
-                            <button
-                                @click="goToContributorPage(contributorPagination.page - 1)"
-                                :disabled="contributorPagination.page <= 1"
-                                :class="['px-2 py-1 rounded text-xs', contributorPagination.page <= 1 ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-gray-200 text-gray-700 hover:bg-gray-300']">
-                                上一页
-                            </button>
-                            <template v-for="p in getContributorPageNumbers()">
-                                <span v-if="p === '...'" class="px-1 text-gray-400 text-xs">...</span>
-                                <button
-                                    v-else
-                                    @click="goToContributorPage(p)"
-                                    :class="['w-6 h-6 rounded text-xs', contributorPagination.page === p ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300']"
-                                    v-text="p">
+                    </div>
+                </div>
+
+                {% raw %}
+                <div v-if="hasSearched">
+                    <!-- 核心指标 -->
+                    <section class="stat-grid cols-4">
+                        <article class="stat-card tone-warn">
+                            <div class="stat-label">总收入</div>
+                            <div class="stat-value" v-text="formatInteger(stats.total_income)"></div>
+                            <div class="stat-note">钻石 · 场均 <span v-text="formatAvgIncome()"></span></div>
+                        </article>
+                        <article class="stat-card tone-accent">
+                            <div class="stat-label">直播场次</div>
+                            <div class="stat-value" v-text="stats.total_sessions || 0"></div>
+                            <div class="stat-note">直播中 <span class="text-ok" v-text="stats.live_sessions || 0"></span>，已结束 <span v-text="stats.ended_sessions || 0"></span></div>
+                        </article>
+                        <article class="stat-card tone-violet">
+                            <div class="stat-label">总礼物数</div>
+                            <div class="stat-value" v-text="formatNumber(stats.total_gift_count)"></div>
+                            <div class="stat-note">弹幕 <span v-text="formatNumber(stats.total_chat_count)"></span></div>
+                        </article>
+                        <article class="stat-card tone-danger">
+                            <div class="stat-label">总点赞数</div>
+                            <div class="stat-value" v-text="formatNumber(stats.total_like_count)"></div>
+                            <div class="stat-note">次 · 场均 <span v-text="formatAvgLikes()"></span></div>
+                        </article>
+                    </section>
+
+                    <!-- 汇总指标 -->
+                    <section class="card">
+                        <div class="card-body">
+                            <div class="chip-grid">
+                                <div class="metric-chip">
+                                    <div class="chip-label">峰值观看</div>
+                                    <div class="chip-value" v-text="formatNumber(stats.peak_viewer_max)"></div>
+                                </div>
+                                <div class="metric-chip">
+                                    <div class="chip-label">直播时长</div>
+                                    <div class="chip-value num">
+                                        <span v-text="formatDurationParts(stats.total_duration_seconds).main"></span>
+                                        <span class="fs-12 text-faint" v-text="formatDurationParts(stats.total_duration_seconds).unit"></span>
+                                    </div>
+                                </div>
+                                <div class="metric-chip">
+                                    <div class="chip-label">平均时长</div>
+                                    <div class="chip-value num">
+                                        <span v-text="formatDurationParts(stats.avg_duration_seconds).main"></span>
+                                        <span class="fs-12 text-faint" v-text="formatDurationParts(stats.avg_duration_seconds).unit"></span>
+                                    </div>
+                                </div>
+                                <div class="metric-chip" title="仅统计本周期内有收入的场次，未产生收入的场次不计入分母">
+                                    <div class="chip-label">场均收入</div>
+                                    <div class="chip-value" v-text="formatAvgIncome()"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- 趋势图 -->
+                    <section class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>趋势分析</h2>
+                                <div class="head-note">按开播日期汇总当前筛选范围内的场次表现</div>
+                            </div>
+                            <div class="seg-group">
+                                <button v-for="metric in chartMetrics"
+                                        :key="metric.key"
+                                        @click="selectChartMetric(metric.key)"
+                                        :style="chartMetric === metric.key ? { backgroundColor: metric.bg, color: metric.activeText, borderColor: metric.stroke } : {}"
+                                        :class="['seg-btn', chartMetric === metric.key ? 'active' : '']"
+                                        v-text="metric.label">
                                 </button>
-                            </template>
-                            <button
-                                @click="goToContributorPage(contributorPagination.page + 1)"
-                                :disabled="contributorPagination.page >= contributorPagination.total_pages"
-                                :class="['px-2 py-1 rounded text-xs', contributorPagination.page >= contributorPagination.total_pages ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-gray-200 text-gray-700 hover:bg-gray-300']">
-                                下一页
-                            </button>
+                            </div>
                         </div>
-                    </div>
-                </div>
+                        <div class="card-body">
+                            <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;" class="mb-3">
+                                <div class="metric-chip">
+                                    <div class="chip-label" v-text="currentChartMetricConfig().label"></div>
+                                    <div class="chip-value" style="font-size:18px;" v-text="formatChartValue(trendTotalValue())"></div>
+                                </div>
+                                <div class="metric-chip">
+                                    <div class="chip-label">日期点</div>
+                                    <div class="chip-value" v-text="trendRows().length"></div>
+                                </div>
+                                <div class="metric-chip">
+                                    <div class="chip-label">最高</div>
+                                    <div class="chip-value" v-text="formatChartValue(trendPeakValue())"></div>
+                                </div>
+                                <div class="metric-chip">
+                                    <div class="chip-label">日均</div>
+                                    <div class="chip-value" v-text="formatChartValue(trendAverageValue())"></div>
+                                </div>
+                            </div>
 
-                <div v-if="selectedRoomId" class="xl:col-span-5 table-panel overflow-hidden">
-                    <div class="table-panel-header px-4 py-3 border-b flex justify-between items-center">
-                        <div>
-                            <h2 class="text-base font-bold text-gray-800">直播场次</h2>
-                            <div class="text-xs text-gray-400 mt-1">当前房间的开播记录</div>
+                            <div class="trend-chart-frame">
+                                <div ref="trendChart" class="trend-chart-canvas"></div>
+                                <div v-if="chartRenderError" class="empty-block" style="position:absolute;inset:0;min-height:0;">
+                                    <span v-text="chartRenderError"></span>
+                                </div>
+                            </div>
                         </div>
-                        <span class="text-xs text-gray-500">共 {{ sessions.length }} 场</span>
-                    </div>
+                    </section>
 
-                    <div class="dashboard-table">
-                        <table class="w-full">
-                            <thead class="bg-gray-50 sticky top-0">
-                                <tr>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">时间</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">状态</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">收入</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">峰值</th>
-                                    <th class="px-3 py-2 text-center text-xs font-medium text-gray-500">操作</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-gray-100">
-                                <tr v-if="sessions.length === 0">
-                                    <td colspan="5" class="px-4 py-8 text-center text-gray-400 text-sm">暂无数据</td>
-                                </tr>
-                                <tr v-for="session in sessions" :key="session.id" class="hover:bg-blue-50 transition-colors">
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <div class="text-xs text-gray-900" v-text="formatDateTime(session.start_time)"></div>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap">
-                                        <span :class="['px-2 py-0.5 text-xs rounded-full', getSessionStatusClass(session.status)]">
-                                            <span v-text="getSessionStatusText(session.status)"></span>
-                                        </span>
-                                    </td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-yellow-600 text-right font-medium" v-text="formatIncome(session.total_income)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600 text-right" v-text="formatNumber(session.peak_viewer_count)"></td>
-                                    <td class="px-3 py-2 whitespace-nowrap text-center">
-                                        <button
-                                            @click="viewSessionDetail(session)"
-                                            class="px-2 py-1 bg-blue-500 text-white text-xs rounded hover:bg-blue-600">
-                                            详情
-                                        </button>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
+                    <!-- 明细区 -->
+                    <section style="display:grid;grid-template-columns:1fr;gap:18px;" class="detail-grid">
+                        <div class="card">
+                            <div class="card-head">
+                                <div class="seg-group">
+                                    <button @click="setRankTab('gift')" :class="['seg-btn', activeRankTab === 'gift' ? 'active' : '']">🏆 贡献榜</button>
+                                    <button @click="setRankTab('like')" :class="['seg-btn', activeRankTab === 'like' ? 'active' : '']">❤️ 点赞榜</button>
+                                </div>
+                                <div class="head-note">
+                                    <span v-if="activeRankTab === 'like'">点赞榜仅看累积，不支持时间筛选 · 共 {{ likers.length }} 人</span>
+                                    <span v-else>共 {{ contributorPagination.total }} 人</span>
+                                </div>
+                            </div>
+
+                            <div class="scroll-area table-wrap">
+                                <table class="table">
+                                    <thead style="position:sticky;top:0;z-index:1;">
+                                        <tr v-if="activeRankTab === 'gift'">
+                                            <th style="width:64px;">排名</th>
+                                            <th>用户</th>
+                                            <th class="th-r">礼物</th>
+                                            <th class="th-r">弹幕</th>
+                                            <th class="th-r">点赞</th>
+                                            <th class="th-r">贡献值</th>
+                                        </tr>
+                                        <tr v-else>
+                                            <th style="width:64px;">排名</th>
+                                            <th>用户</th>
+                                            <th>所在房间</th>
+                                            <th class="th-r">礼物</th>
+                                            <th class="th-r">累积点赞</th>
+                                            <th class="th-r">粉丝团</th>
+                                        </tr>
+                                    </thead>
+                                    <template v-if="activeRankTab === 'gift'">
+                                    <tbody>
+                                        <tr v-if="contributors.length === 0">
+                                            <td colspan="6" class="empty-state">暂无数据</td>
+                                        </tr>
+                                        <tr v-for="(contributor, index) in contributors" :key="contributor.live_id + '-' + contributor.user_id">
+                                            <td>
+                                                <span class="rank-no" v-text="(contributorPagination.page - 1) * contributorPagination.page_size + index + 1"></span>
+                                            </td>
+                                            <td>
+                                                <div class="flex items-center gap-2">
+                                                    <img v-if="contributor.user_avatar" :src="contributor.user_avatar" class="avatar">
+                                                    <div v-else class="avatar-fallback" v-text="(contributor.nickname || contributor.user_id || '').substring(0, 1)"></div>
+                                                    <div class="min-w-0 flex items-center gap-2">
+                                                        <span class="clip user-link"
+                                                             @click="openUserMessagesModal(contributor.user_id, contributor.nickname || contributor.user_id, { live_id: contributor.live_id })"
+                                                             v-text="contributor.nickname || contributor.user_id"></span>
+                                                        <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" class="lvl-icon">
+                                                        <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" class="lvl-icon">
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td class="td-r num text-muted" v-text="formatNumber(contributor.gift_count)"></td>
+                                            <td class="td-r num text-muted" v-text="formatNumber(contributor.chat_count)"></td>
+                                            <td class="td-r num text-danger" v-text="formatNumber(contributor.like_count || 0)"></td>
+                                            <td class="td-r num bold text-warn" v-text="formatNumber(contributor.contribution_value)"></td>
+                                        </tr>
+                                    </tbody>
+                                    </template>
+                                    <template v-else>
+                                    <tbody>
+                                        <tr v-if="likers.length === 0">
+                                            <td colspan="6" class="empty-state">
+                                                <p v-text="likersLoading ? '加载中...' : '暂无累积点赞数据'"></p>
+                                            </td>
+                                        </tr>
+                                        <tr v-for="(liker, index) in likers" :key="'like-' + liker.live_id + '-' + liker.user_id">
+                                            <td>
+                                                <span class="rank-no" v-text="index + 1"></span>
+                                            </td>
+                                            <td>
+                                                <div class="flex items-center gap-2">
+                                                    <img v-if="liker.user_avatar" :src="liker.user_avatar" class="avatar">
+                                                    <div v-else class="avatar-fallback" v-text="(liker.user_name || liker.user_id || 'U').substring(0, 1)"></div>
+                                                    <span class="clip user-link" @click="openLikerMessages(liker)" v-text="liker.user_name || liker.user_id"></span>
+                                                </div>
+                                            </td>
+                                            <td class="text-muted" v-text="liker.anchor_name || liker.live_id"></td>
+                                            <td class="td-r num text-muted" v-text="formatNumber(liker.gift_count)"></td>
+                                            <td class="td-r num bold text-danger" v-text="formatNumber(liker.like_count)"></td>
+                                            <td class="td-r">
+                                                <img v-if="liker.fans_club_level" :src="'/fansclub_img/fansclub_' + liker.fans_club_level + '.png'" class="lvl-icon">
+                                                <span v-else class="text-faint fs-12">-</span>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                    </template>
+                                </table>
+                            </div>
+
+                            <div v-if="activeRankTab === 'gift' && contributorPagination.total_pages > 1" class="pagination">
+                                <div>第 <span class="bold" v-text="contributorPagination.page"></span> / <span v-text="contributorPagination.total_pages"></span> 页</div>
+                                <div class="page-btns">
+                                    <button @click="goToContributorPage(contributorPagination.page - 1)" :disabled="contributorPagination.page <= 1" class="page-btn">上一页</button>
+                                    <template v-for="p in getContributorPageNumbers()">
+                                        <span v-if="p === '...'" class="page-dots">...</span>
+                                        <button v-else @click="goToContributorPage(p)" :class="['page-btn', contributorPagination.page === p ? 'current' : '']" v-text="p"></button>
+                                    </template>
+                                    <button @click="goToContributorPage(contributorPagination.page + 1)" :disabled="contributorPagination.page >= contributorPagination.total_pages" class="page-btn">下一页</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div v-if="selectedRoomId" class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h2>直播场次</h2>
+                                    <div class="head-note">当前房间的开播记录</div>
+                                </div>
+                                <span class="head-note">共 {{ sessions.length }} 场</span>
+                            </div>
+
+                            <div class="scroll-area table-wrap">
+                                <table class="table">
+                                    <thead style="position:sticky;top:0;z-index:1;">
+                                        <tr>
+                                            <th>时间</th>
+                                            <th>状态</th>
+                                            <th class="th-r">收入</th>
+                                            <th class="th-r">峰值</th>
+                                            <th class="th-c">操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-if="sessions.length === 0">
+                                            <td colspan="5" class="empty-state">暂无数据</td>
+                                        </tr>
+                                        <tr v-for="session in sessions" :key="session.id">
+                                            <td style="white-space:nowrap;" v-text="formatDateTime(session.start_time)"></td>
+                                            <td>
+                                                <span :class="['badge', getSessionStatusClass(session.status)]">
+                                                    <span v-text="getSessionStatusText(session.status)"></span>
+                                                </span>
+                                            </td>
+                                            <td class="td-r num bold text-warn" style="white-space:nowrap;" v-text="formatIncome(session.total_income)"></td>
+                                            <td class="td-r num text-muted" v-text="formatNumber(session.peak_viewer_count)"></td>
+                                            <td class="td-c">
+                                                <button @click="viewSessionDetail(session)" class="btn btn-sm btn-soft">详情</button>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div v-else class="card">
+                            <div class="empty-block">
+                                <div class="empty-ico">🗓</div>
+                                <div class="empty-title">选择单个房间后查看场次</div>
+                                <div class="empty-sub">全部房间模式保留总览、趋势和用户排行</div>
+                            </div>
+                        </div>
+                    </section>
                 </div>
 
-                <div v-else class="xl:col-span-5 empty-panel p-8 text-center">
-                    <div>
-                        <svg class="w-12 h-12 mx-auto mb-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7V3m8 4V3M5 11h14M6 21h12a2 2 0 002-2V7a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-                        </svg>
-                        <p class="text-gray-600 font-medium">选择单个房间后查看场次</p>
-                        <p class="text-gray-400 text-sm mt-2">全部房间模式保留总览、趋势和用户排行</p>
+                <div v-else class="card">
+                    <div class="empty-block" style="min-height:320px;">
+                        <div class="empty-ico">📊</div>
+                        <div class="empty-title">选择范围后查询统计</div>
+                        <div class="empty-sub">查询后展示总览卡片、趋势图和排行明细</div>
                     </div>
                 </div>
-            </section>
+                {% endraw %}
+            </main>
         </div>
-
-        <div v-else class="empty-panel p-12 text-center">
-            <div>
-                <svg class="w-16 h-16 mx-auto mb-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 19V5m0 14h16M8 16v-5m4 5V8m4 8v-7"/>
-                </svg>
-                <p class="text-gray-600 text-lg font-semibold mb-2">选择范围后查询统计</p>
-                <p class="text-gray-400 text-sm">查询后展示总览卡片、趋势图和排行明细</p>
-            </div>
-        </div>
-        {% endraw %}
 
         <!-- 场次详情模态框 -->
         {% raw %}
-        <div v-if="showSessionModal" v-cloak class="modal-overlay" @click.self="closeSessionModal">
-            <div class="modal-content">
-                <div class="px-6 py-4 border-b flex justify-between items-center sticky top-0 bg-white">
-                    <h2 class="text-lg font-bold">场次详情 #{{ sessionDetail.id }}</h2>
-                    <button @click="closeSessionModal" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
+        <div v-if="showSessionModal" class="modal-overlay" @click.self="closeSessionModal">
+            <div class="modal-box" style="max-width:960px;">
+                <div class="modal-head">
+                    <h3>场次详情 #{{ sessionDetail.id }}</h3>
+                    <button @click="closeSessionModal" class="modal-close">&times;</button>
                 </div>
 
-                <div v-if="sessionDetailLoading" class="p-8 text-center">
-                    <div class="text-gray-500">加载中...</div>
+                <div v-if="sessionDetailLoading" class="empty-block">
+                    <div class="empty-title">加载中...</div>
                 </div>
 
-                <div v-else class="p-6">
-                    <!-- 场次基本信息 -->
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                        <div class="bg-gray-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">开始时间</div>
-                            <div class="text-sm font-semibold" v-text="formatDateTime(sessionDetail.start_time)"></div>
+                <div v-else class="modal-body">
+                    <div class="chip-grid mb-3">
+                        <div class="metric-chip">
+                            <div class="chip-label">开始时间</div>
+                            <div class="chip-value" style="font-weight:700;" v-text="formatDateTime(sessionDetail.start_time)"></div>
                         </div>
-                        <div class="bg-gray-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">结束时间</div>
-                            <div class="text-sm font-semibold" v-text="formatDateTime(sessionDetail.end_time)"></div>
+                        <div class="metric-chip">
+                            <div class="chip-label">结束时间</div>
+                            <div class="chip-value" style="font-weight:700;" v-text="formatDateTime(sessionDetail.end_time)"></div>
                         </div>
-                        <div class="bg-gray-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">状态</div>
-                            <div>
-                                <span :class="['px-2 py-1 text-xs rounded-full', getSessionStatusClass(sessionDetail.status)]">
+                        <div class="metric-chip">
+                            <div class="chip-label">状态</div>
+                            <div class="mt-1">
+                                <span :class="['badge', getSessionStatusClass(sessionDetail.status)]">
                                     <span v-text="getSessionStatusText(sessionDetail.status)"></span>
                                 </span>
                             </div>
                         </div>
-                        <div class="bg-gray-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">峰值观看</div>
-                            <div class="text-sm font-semibold text-purple-600" v-text="formatNumber(sessionDetail.peak_viewer_count)"></div>
+                        <div class="metric-chip">
+                            <div class="chip-label">峰值观看</div>
+                            <div class="chip-value text-accent" v-text="formatNumber(sessionDetail.peak_viewer_count)"></div>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                        <div class="bg-yellow-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">总收入</div>
-                            <div class="text-lg font-bold text-yellow-600" v-text="formatIncome(sessionDetail.total_income)"></div>
+                    <div class="chip-grid mb-3">
+                        <div class="metric-chip">
+                            <div class="chip-label">总收入</div>
+                            <div class="chip-value text-warn" v-text="formatIncome(sessionDetail.total_income)"></div>
                         </div>
-                        <div class="bg-pink-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">礼物数</div>
-                            <div class="text-lg font-bold text-pink-600" v-text="formatNumber(sessionDetail.total_gift_count)"></div>
+                        <div class="metric-chip">
+                            <div class="chip-label">礼物数</div>
+                            <div class="chip-value text-accent" v-text="formatNumber(sessionDetail.total_gift_count)"></div>
                         </div>
-                        <div class="bg-green-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">弹幕数</div>
-                            <div class="text-lg font-bold text-green-600" v-text="formatNumber(sessionDetail.total_chat_count)"></div>
+                        <div class="metric-chip">
+                            <div class="chip-label">弹幕数</div>
+                            <div class="chip-value text-ok" v-text="formatNumber(sessionDetail.total_chat_count)"></div>
                         </div>
-                        <div class="bg-red-50 rounded-lg p-3">
-                            <div class="text-xs text-gray-500 mb-1">点赞数</div>
-                            <div class="text-lg font-bold text-red-500" v-text="formatNumber(sessionDetail.total_like_count)"></div>
+                        <div class="metric-chip">
+                            <div class="chip-label">点赞数</div>
+                            <div class="chip-value text-danger" v-text="formatNumber(sessionDetail.total_like_count)"></div>
                         </div>
                     </div>
 
-                    <!-- Tabs -->
-                    <div class="border-b mb-4">
-                        <div class="flex gap-4">
-                            <button
-                                @click="loadSessionDetailTab('chats')"
-                                :class="['tab-btn text-sm', { active: sessionDetailTab === 'chats' }]">
-                                弹幕记录
-                                <span class="ml-1 text-xs text-gray-500" v-text="'(' + sessionDetailCounts.chat_count + ')'"></span>
-                            </button>
-                            <button
-                                @click="loadSessionDetailTab('gifts')"
-                                :class="['tab-btn text-sm', { active: sessionDetailTab === 'gifts' }]">
-                                礼物记录
-                                <span class="ml-1 text-xs text-gray-500" v-text="'(' + sessionDetailCounts.gift_count + ')'"></span>
-                            </button>
-                            <button
-                                @click="loadSessionDetailTab('contributors')"
-                                :class="['tab-btn text-sm', { active: sessionDetailTab === 'contributors' }]">
-                                贡献榜
-                            </button>
-                        </div>
+                    <div class="tabs" style="margin-top:16px;">
+                        <button @click="loadSessionDetailTab('chats')" :class="['tab-btn', sessionDetailTab === 'chats' ? 'active' : '']">
+                            弹幕记录 <span v-text="'(' + sessionDetailCounts.chat_count + ')'"></span>
+                        </button>
+                        <button @click="loadSessionDetailTab('gifts')" :class="['tab-btn', sessionDetailTab === 'gifts' ? 'active' : '']">
+                            礼物记录 <span v-text="'(' + sessionDetailCounts.gift_count + ')'"></span>
+                        </button>
+                        <button @click="loadSessionDetailTab('contributors')" :class="['tab-btn', sessionDetailTab === 'contributors' ? 'active' : '']">
+                            贡献榜
+                        </button>
                     </div>
 
                     <!-- 弹幕记录 -->
                     <div v-if="sessionDetailTab === 'chats'">
-                        <div class="max-h-96 overflow-y-auto">
-                            <div v-if="sessionDetailChats.length === 0" class="text-center py-8 text-gray-500">
-                                暂无弹幕记录
-                            </div>
-                            <div v-else class="space-y-2">
-                                <div v-for="chat in sessionDetailChats" :key="chat.id" class="bg-gray-50 rounded p-3">
-                                    <div class="flex items-center gap-2">
-                                        <img v-if="chat.user_level" :src="'/level_img/level_' + chat.user_level + '.png'" style="width: 24px; height: 24px; object-fit: contain;">
-                                        <img v-if="chat.fans_club_level" :src="'/fansclub_img/fansclub_' + chat.fans_club_level + '.png'" style="height: 18px; object-fit: contain;">
-                                        <span class="font-medium text-blue-600 text-sm clickable-user"
+                        <div class="scroll-list">
+                            <div v-if="sessionDetailChats.length === 0" class="empty-block" style="min-height:120px;">暂无弹幕记录</div>
+                            <div v-else>
+                                <div v-for="chat in sessionDetailChats" :key="chat.id" class="user-message-card user-chat-card mb-2">
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <img v-if="chat.user_level" :src="'/level_img/level_' + chat.user_level + '.png'" class="lvl-icon">
+                                        <img v-if="chat.fans_club_level" :src="'/fansclub_img/fansclub_' + chat.fans_club_level + '.png'" class="lvl-icon">
+                                        <span class="user-link fs-13"
                                               @click="openUserMessagesModal(chat.user_id, chat.nickname || chat.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                               v-text="chat.nickname || chat.user_id"></span>
-                                        <span class="text-gray-400 text-xs" v-text="formatDateTime(chat.created_at)"></span>
+                                        <span class="fs-12 text-faint" v-text="formatDateTime(chat.created_at)"></span>
                                     </div>
-                                    <div class="text-gray-700 mt-1 text-sm" v-text="chat.content"></div>
+                                    <div class="fs-13 mt-1" v-text="chat.content"></div>
                                 </div>
                             </div>
                         </div>
-                        <!-- 分页控件 -->
-                        <div v-if="sessionDetailPagination.chats.total_pages > 1" class="flex items-center justify-between mt-4 pt-4 border-t">
-                            <div class="text-sm text-gray-500">
-                                共 <span class="font-medium" v-text="sessionDetailPagination.chats.total"></span> 条，
-                                第 <span class="font-medium" v-text="sessionDetailPagination.chats.page"></span> / <span v-text="sessionDetailPagination.chats.total_pages"></span> 页
-                            </div>
-                            <div class="flex items-center gap-1">
-                                <button
-                                    @click="goToSessionPage('chat', sessionDetailPagination.chats.page - 1)"
-                                    :disabled="sessionDetailPagination.chats.page <= 1"
-                                    :class="['px-3 py-1 rounded text-sm', sessionDetailPagination.chats.page <= 1 ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                                    上一页
-                                </button>
+                        <div v-if="sessionDetailPagination.chats.total_pages > 1" class="pagination" style="border:0;padding:12px 0 0;">
+                            <div>共 <span class="bold" v-text="sessionDetailPagination.chats.total"></span> 条，
+                                第 <span class="bold" v-text="sessionDetailPagination.chats.page"></span> / <span v-text="sessionDetailPagination.chats.total_pages"></span> 页</div>
+                            <div class="page-btns">
+                                <button @click="goToSessionPage('chat', sessionDetailPagination.chats.page - 1)"
+                                        :disabled="sessionDetailPagination.chats.page <= 1" class="page-btn">上一页</button>
                                 <template v-for="p in getSessionPageNumbers('chat')">
-                                    <span v-if="p === '...'" class="px-2 text-gray-400">...</span>
-                                    <button
-                                        v-else
-                                        @click="goToSessionPage('chat', p)"
-                                        :class="['w-8 h-8 rounded text-sm', sessionDetailPagination.chats.page === p ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']"
-                                        v-text="p">
-                                    </button>
+                                    <span v-if="p === '...'" class="page-dots">...</span>
+                                    <button v-else @click="goToSessionPage('chat', p)"
+                                            :class="['page-btn', sessionDetailPagination.chats.page === p ? 'current' : '']" v-text="p"></button>
                                 </template>
-                                <button
-                                    @click="goToSessionPage('chat', sessionDetailPagination.chats.page + 1)"
-                                    :disabled="sessionDetailPagination.chats.page >= sessionDetailPagination.chats.total_pages"
-                                    :class="['px-3 py-1 rounded text-sm', sessionDetailPagination.chats.page >= sessionDetailPagination.chats.total_pages ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                                    下一页
-                                </button>
+                                <button @click="goToSessionPage('chat', sessionDetailPagination.chats.page + 1)"
+                                        :disabled="sessionDetailPagination.chats.page >= sessionDetailPagination.chats.total_pages" class="page-btn">下一页</button>
                             </div>
                         </div>
                     </div>
 
                     <!-- 礼物记录 -->
                     <div v-if="sessionDetailTab === 'gifts'">
-                        <div class="max-h-96 overflow-y-auto">
-                            <div v-if="sessionDetailGifts.length === 0" class="text-center py-8 text-gray-500">
-                                暂无礼物记录
-                            </div>
-                            <div v-else class="space-y-2">
-                                <div v-for="gift in sessionDetailGifts" :key="gift.id" class="bg-yellow-50 rounded p-3">
-                                    <div class="flex items-center justify-between">
+                        <div class="scroll-list">
+                            <div v-if="sessionDetailGifts.length === 0" class="empty-block" style="min-height:120px;">暂无礼物记录</div>
+                            <div v-else>
+                                <div v-for="gift in sessionDetailGifts" :key="gift.id" class="user-message-card user-gift-card mb-2">
+                                    <div class="flex items-center justify-between gap-2 flex-wrap">
                                         <div class="flex items-center gap-2">
-                                            <img v-if="gift.user_level" :src="'/level_img/level_' + gift.user_level + '.png'" style="width: 24px; height: 24px; object-fit: contain;">
-                                            <img v-if="gift.fans_club_level" :src="'/fansclub_img/fansclub_' + gift.fans_club_level + '.png'" style="height: 18px; object-fit: contain;">
-                                            <span class="font-medium text-blue-600 text-sm clickable-user"
+                                            <img v-if="gift.user_level" :src="'/level_img/level_' + gift.user_level + '.png'" class="lvl-icon">
+                                            <img v-if="gift.fans_club_level" :src="'/fansclub_img/fansclub_' + gift.fans_club_level + '.png'" class="lvl-icon">
+                                            <span class="user-link fs-13"
                                                   @click="openUserMessagesModal(gift.user_id, gift.nickname || gift.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                                   v-text="gift.nickname || gift.user_id"></span>
-                                            <span class="text-gray-400 text-xs" v-text="formatDateTime(gift.created_at)"></span>
+                                            <span class="fs-12 text-faint" v-text="formatDateTime(gift.created_at)"></span>
                                         </div>
-                                        <div class="text-yellow-600 font-bold text-sm" v-text="gift.diamond_count + ' 钻石'"></div>
+                                        <div class="bold text-warn fs-13" v-text="gift.diamond_count + ' 钻石'"></div>
                                     </div>
-                                    <div class="text-gray-700 mt-1 text-sm">
-                                        送出 <span class="font-semibold text-pink-600" v-text="gift.gift_name"></span>
-                                        <span v-if="gift.combo_count > 1" class="text-sm text-gray-500"> (连击 x{{ gift.combo_count }})</span>
+                                    <div class="fs-13 mt-1">
+                                        送出 <span class="bold text-accent" v-text="gift.gift_name"></span>
+                                        <span v-if="gift.combo_count > 1" class="text-faint fs-12"> (连击 x{{ gift.combo_count }})</span>
                                     </div>
                                 </div>
                             </div>
                         </div>
-                        <!-- 分页控件 -->
-                        <div v-if="sessionDetailPagination.gifts.total_pages > 1" class="flex items-center justify-between mt-4 pt-4 border-t">
-                            <div class="text-sm text-gray-500">
-                                共 <span class="font-medium" v-text="sessionDetailPagination.gifts.total"></span> 条，
-                                第 <span class="font-medium" v-text="sessionDetailPagination.gifts.page"></span> / <span v-text="sessionDetailPagination.gifts.total_pages"></span> 页
-                            </div>
-                            <div class="flex items-center gap-1">
-                                <button
-                                    @click="goToSessionPage('gift', sessionDetailPagination.gifts.page - 1)"
-                                    :disabled="sessionDetailPagination.gifts.page <= 1"
-                                    :class="['px-3 py-1 rounded text-sm', sessionDetailPagination.gifts.page <= 1 ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                                    上一页
-                                </button>
+                        <div v-if="sessionDetailPagination.gifts.total_pages > 1" class="pagination" style="border:0;padding:12px 0 0;">
+                            <div>共 <span class="bold" v-text="sessionDetailPagination.gifts.total"></span> 条，
+                                第 <span class="bold" v-text="sessionDetailPagination.gifts.page"></span> / <span v-text="sessionDetailPagination.gifts.total_pages"></span> 页</div>
+                            <div class="page-btns">
+                                <button @click="goToSessionPage('gift', sessionDetailPagination.gifts.page - 1)"
+                                        :disabled="sessionDetailPagination.gifts.page <= 1" class="page-btn">上一页</button>
                                 <template v-for="p in getSessionPageNumbers('gift')">
-                                    <span v-if="p === '...'" class="px-2 text-gray-400">...</span>
-                                    <button
-                                        v-else
-                                        @click="goToSessionPage('gift', p)"
-                                        :class="['w-8 h-8 rounded text-sm', sessionDetailPagination.gifts.page === p ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']"
-                                        v-text="p">
-                                    </button>
+                                    <span v-if="p === '...'" class="page-dots">...</span>
+                                    <button v-else @click="goToSessionPage('gift', p)"
+                                            :class="['page-btn', sessionDetailPagination.gifts.page === p ? 'current' : '']" v-text="p"></button>
                                 </template>
-                                <button
-                                    @click="goToSessionPage('gift', sessionDetailPagination.gifts.page + 1)"
-                                    :disabled="sessionDetailPagination.gifts.page >= sessionDetailPagination.gifts.total_pages"
-                                    :class="['px-3 py-1 rounded text-sm', sessionDetailPagination.gifts.page >= sessionDetailPagination.gifts.total_pages ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                                    下一页
-                                </button>
+                                <button @click="goToSessionPage('gift', sessionDetailPagination.gifts.page + 1)"
+                                        :disabled="sessionDetailPagination.gifts.page >= sessionDetailPagination.gifts.total_pages" class="page-btn">下一页</button>
                             </div>
                         </div>
                     </div>
 
                     <!-- 贡献榜 -->
-                    <div v-if="sessionDetailTab === 'contributors'" class="max-h-96 overflow-y-auto">
-                        <div v-if="sessionDetailContributors.length === 0" class="text-center py-8 text-gray-500">
-                            暂无贡献榜数据
-                        </div>
+                    <div v-if="sessionDetailTab === 'contributors'" class="scroll-list">
+                        <div v-if="sessionDetailContributors.length === 0" class="empty-block" style="min-height:120px;">暂无贡献榜数据</div>
                         <div v-else>
-                            <table class="w-full">
-                                <thead class="bg-gray-50 sticky top-0">
+                            <table class="table">
+                                <thead>
                                     <tr>
-                                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">排名</th>
-                                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">用户</th>
-                                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500">礼物数</th>
-                                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500">贡献值</th>
+                                        <th style="width:64px;">排名</th>
+                                        <th>用户</th>
+                                        <th class="th-r">礼物数</th>
+                                        <th class="th-r">贡献值</th>
                                     </tr>
                                 </thead>
-                                <tbody class="divide-y">
-                                    <tr v-for="(contributor, index) in sessionDetailContributors" :key="contributor.user_id" class="hover:bg-gray-50">
-                                        <td class="px-4 py-2">
-                                            <span v-if="index < 3" :class="['font-bold', index === 0 ? 'text-yellow-500' : index === 1 ? 'text-gray-400' : 'text-orange-400']">
-                                                {{ index + 1 }}
-                                            </span>
-                                            <span v-else v-text="index + 1"></span>
+                                <tbody>
+                                    <tr v-for="(contributor, index) in sessionDetailContributors" :key="contributor.user_id">
+                                        <td>
+                                            <span class="rank-no" :class="index < 3 ? 'r' + (index + 1) : ''" v-text="index + 1"></span>
                                         </td>
-                                        <td class="px-4 py-2">
+                                        <td>
                                             <div class="flex items-center gap-2">
-                                                <img v-if="contributor.user_avatar" :src="contributor.user_avatar" class="w-8 h-8 rounded-full">
-                                                <div v-else class="w-8 h-8 rounded-full bg-gray-300 flex items-center justify-center text-gray-500 text-xs">
-                                                    {{ (contributor.nickname || contributor.user_id || '').substring(0, 1) }}
-                                                </div>
-                                                <span class="font-medium text-blue-600 text-sm clickable-user"
+                                                <img v-if="contributor.user_avatar" :src="contributor.user_avatar" class="avatar">
+                                                <div v-else class="avatar-fallback" style="background:#d7dbe6;" v-text="(contributor.nickname || contributor.user_id || '').substring(0, 1)"></div>
+                                                <span class="user-link fs-13"
                                                       @click="openUserMessagesModal(contributor.user_id, contributor.nickname || contributor.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                                       v-text="contributor.nickname || contributor.user_id"></span>
-                                                <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" style="height: 18px; object-fit: contain;">
-                                                <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" style="height: 18px; object-fit: contain;">
+                                                <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" class="lvl-icon">
+                                                <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" class="lvl-icon">
                                             </div>
                                         </td>
-                                        <td class="px-4 py-2 text-right text-sm" v-text="contributor.gift_count || 0"></td>
-                                        <td class="px-4 py-2 text-right font-semibold text-yellow-600 text-sm" v-text="formatNumber(contributor.contribution_value)"></td>
+                                        <td class="td-r num" v-text="contributor.gift_count || 0"></td>
+                                        <td class="td-r num bold text-warn" v-text="formatNumber(contributor.contribution_value)"></td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -986,163 +706,104 @@
 
         <!-- 用户消息模态框 -->
         {% raw %}
-        <div v-if="showUserMessagesModal" v-cloak class="user-modal-overlay" @click.self="closeUserMessagesModal">
-            <div class="user-modal-content">
-                <!-- 用户信息头部 -->
+        <div v-if="showUserMessagesModal" class="modal-overlay" @click.self="closeUserMessagesModal">
+            <div class="modal-box" style="max-width:680px;">
                 <div class="user-header">
-                    <div class="flex justify-between items-start mb-4">
-                        <div class="flex items-center">
-                            <img
-                                v-if="userMessagesData.user.avatar"
-                                :src="userMessagesData.user.avatar"
-                                class="user-avatar-large mr-4">
-                            <div v-else class="user-avatar-large user-avatar-fallback flex items-center justify-center text-2xl font-bold mr-4"
-                                 v-text="(userMessagesData.user.nickname || userMessagesData.user.user_id || 'U').substring(0, 1)"></div>
-                            <div>
-                                <h2 class="text-xl font-bold flex items-center">
-                                    <span v-text="userMessagesData.user.nickname || userMessagesData.user.user_id"></span>
-                                    <img v-if="userMessagesData.user.level"
-                                         :src="'/level_img/level_' + userMessagesData.user.level + '.png'"
-                                         style="height: 20px; margin-left: 8px; object-fit: contain;">
-                                    <img v-if="userMessagesData.user.fans_club_level"
-                                         :src="'/fansclub_img/fansclub_' + userMessagesData.user.fans_club_level + '.png'"
-                                         style="height: 20px; margin-left: 4px; object-fit: contain;">
-                                </h2>
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <img v-if="userMessagesData.user.avatar" :src="userMessagesData.user.avatar" class="user-avatar-large">
+                            <div v-else class="user-avatar-large user-avatar-fallback" v-text="(userMessagesData.user.nickname || userMessagesData.user.user_id || 'U').substring(0, 1)"></div>
+                            <div class="min-w-0">
+                                <h3 class="bold flex items-center gap-2" style="font-size:17px;margin:0;">
+                                    <span class="clip" v-text="userMessagesData.user.nickname || userMessagesData.user.user_id"></span>
+                                    <img v-if="userMessagesData.user.level" :src="'/level_img/level_' + userMessagesData.user.level + '.png'" style="height:19px;">
+                                    <img v-if="userMessagesData.user.fans_club_level" :src="'/fansclub_img/fansclub_' + userMessagesData.user.fans_club_level + '.png'" style="height:19px;">
+                                </h3>
+                                <div v-if="userMessagesData.user.gender || userMessagesData.user.follower_count || userMessagesData.user.following_count || userMessagesData.user.age_range"
+                                     class="fs-12 mt-1" style="color:rgba(255,255,255,.82);">
+                                    <span v-if="userMessagesData.user.gender" v-text="userMessagesData.user.gender === 1 ? '♂' : userMessagesData.user.gender === 2 ? '♀' : ''"></span>
+                                    <span v-if="userMessagesData.user.age_range" v-text="' ' + formatAgeRange(userMessagesData.user.age_range)"></span>
+                                    <span v-if="userMessagesData.user.following_count || userMessagesData.user.follower_count">
+                                        · <span class="bold" v-text="formatNumber(userMessagesData.user.following_count || 0)"></span> 关注
+                                        · <span class="bold" v-text="formatNumber(userMessagesData.user.follower_count || 0)"></span> 粉丝
+                                    </span>
+                                </div>
                             </div>
                         </div>
-                        <button @click="closeUserMessagesModal" class="user-modal-close-btn text-white text-opacity-80 hover:text-opacity-100 text-3xl leading-none">&times;</button>
+                        <button @click="closeUserMessagesModal" class="modal-close" style="color:rgba(255,255,255,.8);">&times;</button>
                     </div>
 
-                    <!-- 用户额外信息 -->
-                    <div v-if="userMessagesData.user.gender || userMessagesData.user.follower_count || userMessagesData.user.following_count || userMessagesData.user.age_range"
-                         class="mt-3 text-sm text-white text-opacity-90">
-                        <div class="flex items-center gap-3 mb-1">
-                            <span v-if="userMessagesData.user.gender">
-                                <span v-text="userMessagesData.user.gender === 1 ? '♂' : userMessagesData.user.gender === 2 ? '♀' : ''"></span>
-                            </span>
-                            <span v-if="userMessagesData.user.age_range" v-text="formatAgeRange(userMessagesData.user.age_range)"></span>
-                        </div>
-                        <div v-if="userMessagesData.user.following_count || userMessagesData.user.follower_count" class="flex items-center gap-1">
-                            <span class="font-bold" v-text="formatNumber(userMessagesData.user.following_count || 0)"></span>
-                            <span class="text-white text-opacity-70">关注</span>
-                            <span class="text-white text-opacity-50 mx-1">·</span>
-                            <span class="font-bold" v-text="formatNumber(userMessagesData.user.follower_count || 0)"></span>
-                            <span class="text-white text-opacity-70">粉丝</span>
-                        </div>
-                    </div>
-
-                    <!-- 互动统计 chips（点赞作为只读 KPI，与其它指标并列展示，不再伪装成 tab） -->
                     <div class="user-stat-chips">
-                        <div class="user-stat-chip" data-chip="messages">
+                        <div class="user-stat-chip">
                             <div class="user-stat-chip-label">消息</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.total_messages || 0)"></div>
                         </div>
-                        <div class="user-stat-chip" data-chip="chat">
+                        <div class="user-stat-chip">
                             <div class="user-stat-chip-label">弹幕</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.chat_count || 0)"></div>
                         </div>
-                        <div class="user-stat-chip" data-chip="gift">
+                        <div class="user-stat-chip">
                             <div class="user-stat-chip-label">礼物</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.gift_count || 0)"></div>
                         </div>
-                        <div class="user-stat-chip" data-chip="like" title="点赞为累计计数，无消息列表">
+                        <div class="user-stat-chip" title="点赞为累计计数，无消息列表">
                             <div class="user-stat-chip-label">点赞</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.like_count || 0)"></div>
                         </div>
                     </div>
                 </div>
 
-                <!-- 标签页 -->
-                <div class="border-b">
-                    <div class="flex">
-                        <button
-                            @click="switchUserMessagesTab('all')"
-                            :class="['user-tab-button flex-1', userMessagesTab === 'all' ? 'active' : '']">
-                            全部消息
-                            <span class="ml-2 px-2 py-0.5 bg-gray-100 rounded-full text-xs"
-                                  v-text="userMessagesData.stats.total_messages"></span>
-                        </button>
-                        <button
-                            @click="switchUserMessagesTab('chat')"
-                            :class="['user-tab-button flex-1', userMessagesTab === 'chat' ? 'active' : '']">
-                            弹幕
-                            <span class="ml-2 px-2 py-0.5 bg-blue-100 text-blue-600 rounded-full text-xs"
-                                  v-text="userMessagesData.stats.chat_count"></span>
-                        </button>
-                        <button
-                            @click="switchUserMessagesTab('gift')"
-                            :class="['user-tab-button flex-1', userMessagesTab === 'gift' ? 'active' : '']">
-                            礼物
-                            <span class="ml-2 px-2 py-0.5 bg-pink-100 text-pink-600 rounded-full text-xs"
-                                  v-text="userMessagesData.stats.gift_count"></span>
-                        </button>
-                    </div>
+                <div class="flex" style="border-bottom:1px solid var(--line-2);">
+                    <button @click="switchUserMessagesTab('all')" :class="['user-tab-btn', userMessagesTab === 'all' ? 'active' : '']">
+                        全部消息 <span class="badge is-muted" style="padding:1px 7px;" v-text="userMessagesData.stats.total_messages"></span>
+                    </button>
+                    <button @click="switchUserMessagesTab('chat')" :class="['user-tab-btn', userMessagesTab === 'chat' ? 'active' : '']">
+                        弹幕 <span class="badge is-info" style="padding:1px 7px;" v-text="userMessagesData.stats.chat_count"></span>
+                    </button>
+                    <button @click="switchUserMessagesTab('gift')" :class="['user-tab-btn', userMessagesTab === 'gift' ? 'active' : '']">
+                        礼物 <span class="badge is-warn" style="padding:1px 7px;" v-text="userMessagesData.stats.gift_count"></span>
+                    </button>
                 </div>
 
-                <!-- 消息列表 -->
-                <div class="p-4 user-messages-body">
-                    <div v-if="userMessagesLoading" class="user-messages-placeholder">
-                        <div class="text-center text-gray-400">
-                            <svg class="animate-spin w-8 h-8 mx-auto mb-2" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                            </svg>
-                            <p>加载中...</p>
-                        </div>
+                <div class="modal-body" style="min-height:260px;">
+                    <div v-if="userMessagesLoading" class="empty-block">
+                        <div class="empty-title">加载中...</div>
                     </div>
-                    <div v-else-if="userMessagesData.messages.length === 0" class="user-messages-placeholder">
-                        <div class="text-center text-gray-400">
-                            <svg class="w-16 h-16 mx-auto mb-4 text-gray-300" fill="currentColor" viewBox="0 0 20 20">
-                                <path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"/>
-                            </svg>
-                            <p>该用户暂无消息记录</p>
-                        </div>
+                    <div v-else-if="userMessagesData.messages.length === 0" class="empty-block">
+                        <div class="empty-ico">💬</div>
+                        <div class="empty-title">该用户暂无消息记录</div>
                     </div>
-                    <div v-else class="user-messages-list user-messages-fade space-y-2" :key="userMessagesTab">
+                    <div v-else :key="userMessagesTab" style="display:flex;flex-direction:column;gap:8px;max-height:400px;overflow-y:auto;">
                         <div v-for="msg in userMessagesData.messages" :key="msg.id"
                              :class="['user-message-card', msg.type === 'gift' ? 'user-gift-card' : 'user-chat-card']">
-                            <div class="flex items-center justify-between mb-1">
-                                <div class="flex items-center">
-                                    <img v-if="msg.user_level" :src="'/level_img/level_' + msg.user_level + '.png'"
-                                         class="h-5 mr-1" style="width: 40px; object-fit: contain;">
-                                    <img v-if="msg.fans_club_level" :src="'/fansclub_img/fansclub_' + msg.fans_club_level + '.png'"
-                                         style="height: 18px; object-fit: contain; vertical-align: middle; margin-right: 4px;">
-                                    <span class="font-medium text-blue-600 text-sm" v-text="msg.nickname || msg.user_id"></span>
-                                    <span v-if="!userMessagesQuery.live_id && msg.live_id" class="ml-2 px-2 py-0.5 bg-white bg-opacity-70 rounded-full text-xs text-gray-500"
-                                          v-text="msg.anchor_name || msg.live_id"></span>
+                            <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <img v-if="msg.user_level" :src="'/level_img/level_' + msg.user_level + '.png'" class="lvl-icon">
+                                    <img v-if="msg.fans_club_level" :src="'/fansclub_img/fansclub_' + msg.fans_club_level + '.png'" class="lvl-icon">
+                                    <span class="bold text-accent fs-13" v-text="msg.nickname || msg.user_id"></span>
+                                    <span v-if="!userMessagesQuery.live_id && msg.live_id" class="chip" v-text="msg.anchor_name || msg.live_id"></span>
                                 </div>
-                                <span class="text-gray-400 text-xs" v-text="formatUserMessageTime(msg.created_at)"></span>
+                                <span class="fs-12 text-faint" v-text="formatUserMessageTime(msg.created_at)"></span>
                             </div>
-                            <div v-if="msg.type === 'chat'" class="text-gray-700 text-sm" v-text="msg.content"></div>
-                            <div v-else class="text-gray-700 text-sm">
-                                送出 <span class="font-semibold text-pink-600" v-text="msg.gift_name"></span>
-                                <span class="text-gray-500" v-text="' x' + msg.gift_count"></span>
-                                <span class="ml-2 text-yellow-600 font-semibold" v-text="msg.diamond_count + ' 钻石'"></span>
+                            <div v-if="msg.type === 'chat'" class="fs-13" v-text="msg.content"></div>
+                            <div v-else class="fs-13">
+                                送出 <span class="bold text-accent" v-text="msg.gift_name"></span>
+                                <span class="text-faint" v-text="' x' + msg.gift_count"></span>
+                                <span class="bold text-warn" style="margin-left:8px;" v-text="msg.diamond_count + ' 钻石'"></span>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- 分页 -->
-                <div v-if="userMessagesData.pagination.total_pages > 1" class="px-4 py-3 border-t flex items-center justify-between bg-gray-50">
-                    <div class="text-sm text-gray-500">
-                        第 <span class="font-medium" v-text="userMessagesData.pagination.page"></span> /
+                <div v-if="userMessagesData.pagination.total_pages > 1" class="pagination">
+                    <div>第 <span class="bold" v-text="userMessagesData.pagination.page"></span> /
                         <span v-text="userMessagesData.pagination.total_pages"></span> 页
-                        (共 <span class="font-medium" v-text="userMessagesData.pagination.total"></span> 条)
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <button
-                            @click="userMessagesGoToPage(userMessagesData.pagination.page - 1)"
-                            :disabled="userMessagesData.pagination.page <= 1"
-                            :class="['px-3 py-1 rounded text-sm', userMessagesData.pagination.page <= 1 ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                            上一页
-                        </button>
-                        <button
-                            @click="userMessagesGoToPage(userMessagesData.pagination.page + 1)"
-                            :disabled="userMessagesData.pagination.page >= userMessagesData.pagination.total_pages"
-                            :class="['px-3 py-1 rounded text-sm', userMessagesData.pagination.page >= userMessagesData.pagination.total_pages ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
-                            下一页
-                        </button>
+                        (共 <span class="bold" v-text="userMessagesData.pagination.total"></span> 条)</div>
+                    <div class="page-btns">
+                        <button @click="userMessagesGoToPage(userMessagesData.pagination.page - 1)"
+                                :disabled="userMessagesData.pagination.page <= 1" class="page-btn">上一页</button>
+                        <button @click="userMessagesGoToPage(userMessagesData.pagination.page + 1)"
+                                :disabled="userMessagesData.pagination.page >= userMessagesData.pagination.total_pages" class="page-btn">下一页</button>
                     </div>
                 </div>
             </div>
@@ -1150,7 +811,6 @@
         {% endraw %}
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
     <script src="/static/js/stats.js"></script>
 </body>
 </html>
