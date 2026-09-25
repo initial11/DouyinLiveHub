@@ -310,8 +310,12 @@ class MonitoredRoom:
                         threading.Thread(target=self._live_status_watch,
                                          args=(self._status_watch_stop,),
                                          daemon=True).start()
-                        self.fetcher.start()
-                        self._status_watch_stop.set()
+                        try:
+                            self.fetcher.start()
+                        finally:
+                            # start() 抛异常时也必须 set：否则旧巡检线程泄漏，
+                            # 且其 False 判定会 stop 的是新一代 fetcher（误杀健康连接）
+                            self._status_watch_stop.set()
 
                 except Exception as e:
                     # 如果是停止信号导致的异常，直接退出
@@ -1073,6 +1077,12 @@ class RoomManager:
         # 添加防风控启动延迟。不要持有全局房间锁，避免挡住停止/启动操作。
         if config.ANTI_DETECTION_ENABLED and config.ANTI_DETECTION_THREAD_START_INTERVAL > 0:
             time.sleep(config.ANTI_DETECTION_THREAD_START_INTERVAL)
+
+        # 防风控延迟的 3 秒窗口内若房间被 stop（实例已弹出 active_rooms），
+        # 不得强行拉起：否则产生脱离管理器的孤儿线程，可演变为同房间双份采集
+        if self.active_rooms.get(live_id) is not monitored_room:
+            logger.warning(f'启动房间 {live_id} 时发现已在本轮延迟中被停止，放弃启动')
+            return True
 
         # 用户手动启动监控时，重新启用自动重连
         self.data_service.update_live_room(live_id, auto_reconnect=True)

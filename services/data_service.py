@@ -1339,8 +1339,13 @@ class DataService:
             session_obj = session.query(LiveSession).filter(LiveSession.id == session_id).first()
             if session_obj:
                 for key, value in kwargs.items():
-                    if hasattr(session_obj, key):
-                        setattr(session_obj, key, value)
+                    if not hasattr(session_obj, key):
+                        continue
+                    # 峰值是"历史最高"口径：重连后新 fetcher 实例计数归零，
+                    # 直接回写会用小值覆盖大值（场次峰值永久缩水）
+                    if key == 'peak_viewer_count':
+                        value = max(int(getattr(session_obj, 'peak_viewer_count') or 0), int(value or 0))
+                    setattr(session_obj, key, value)
                 session_obj.updated_at = get_china_now()
                 session.commit()
                 return True
@@ -1615,7 +1620,8 @@ class DataService:
             count = 0
             for stale_session in stale_sessions:
                 stale_session.status = 'ended'
-                stale_session.end_time = stale_session.start_time + timedelta(hours=2)  # 假设直播2小时后结束
+                # 伪造"开播+2小时"会把虚构时长混进统计：以清理时刻为结束时间
+                stale_session.end_time = get_china_now()
                 stale_session.updated_at = get_china_now()
                 count += 1
                 logger.info(f"清理未结束的直播场次: id={stale_session.id}, live_id={stale_session.live_id}, start_time={stale_session.start_time}")

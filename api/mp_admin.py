@@ -205,11 +205,15 @@ def init_mp_admin_api(data_service=None):
     @bp.route('/behavior/config', methods=['POST'])
     def set_behavior_config():
         body = request.get_json(silent=True) or {}
+        rooms = body.get('rooms')
+        events = body.get('events')
+        # 字符串会被逐字符拆成单字符列表静默写坏监控配置
+        if rooms is not None and not isinstance(rooms, list):
+            return fail(1, 'rooms 参数错误')
+        if events is not None and not isinstance(events, list):
+            return fail(1, 'events 参数错误')
         from services.behavior_watch import save_config
-        cfg = save_config(
-            rooms=body.get('rooms'),
-            events=body.get('events'),
-        )
+        cfg = save_config(rooms=rooms, events=events)
         return ok({'saved': True, 'rooms': cfg['rooms'], 'events': cfg['events']})
 
     @bp.route('/rooms/<live_id>/hidden', methods=['POST'])

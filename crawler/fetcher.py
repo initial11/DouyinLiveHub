@@ -840,6 +840,10 @@ class DouyinLiveWebFetcher:
             if _t:
                 self.last_room_title = _t
             status = room.get('status')
+            # 降级响应（字段缺失）= 未知而非未开播：误报 False 会被判
+            # "双源确认未开播"进而拆掉在播场次
+            if status is None:
+                return None
             return status == 2
         except Exception:
             return None

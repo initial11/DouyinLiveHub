@@ -520,14 +520,8 @@ def landing_page():
                      mimetype='text/html')
 
 
-@socketio.on('shutdown')
-def handle_shutdown():
-    """关闭应用"""
-    logger.info("正在关闭应用...")
-    stop_status_display()
-    room_manager.shutdown()
-    scheduler_service.stop()
-    data_service.close_session()
+# 远程 shutdown 事件已删除：面板前端从不 emit 它，纯属跨站可触发的远程杀开关
+# （需要停服时用宿主机 docker restart，不走 Socket.IO）
 
 
 if __name__ == '__main__':
