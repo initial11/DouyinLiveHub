@@ -92,8 +92,33 @@ def _capture_frame(stream_url, output_path):
         return False
 
 def _get_stream_info(live_id):
-    """从 enter API 获取直播流地址 + 分辨率 + 方向。
-    返回 (flv_url, width, height) 或 (None, 0, 0)。"""
+    """获取直播流地址 + 分辨率。
+
+    优先 reflow 接口（免 cookie 免签名，机房实测稳定；需已缓存的数字 room_id，
+    长期监控房间在开播检测阶段都会缓存）；reflow 拿不到流时回退 enter API
+    （带 cookie，部分房间/时段返回空流）。返回 (flv_url, width, height) 或 (None, 0, 0)。"""
+    try:
+        from crawler.fetcher import _cache_get_room_id
+        rid = _cache_get_room_id(str(live_id))
+        if rid:
+            url = ('https://webcast.amemv.com/webcast/room/reflow/info/'
+                   '?type_id=0&live_id=1&version_code=99.9.9&app_id=1128'
+                   f'&room_id_str={rid}&room_id={rid}')
+            # 必须免 Cookie 裸请求 + 移动端 UA（带 Web Cookie 会得到降级响应）
+            resp = requests.get(url, timeout=(3, 5),
+                                headers={'User-Agent': 'com.ss.android.ugc.aweme/110801'})
+            if resp.text:
+                room = ((resp.json() or {}).get('data') or {}).get('room') or {}
+                if room.get('status') == 2:
+                    su = room.get('stream_url') or {}
+                    flv = su.get('flv_pull_url') or {}
+                    u = (flv.get('FULL_HD1') or flv.get('HD1') or flv.get('SD1') or flv.get('SD2') or '')
+                    extra = su.get('extra') or {}
+                    if u:
+                        return u, int(extra.get('width') or 0), int(extra.get('height') or 0)
+    except Exception as e:
+        _log('warning', f'reflow 取流失败 {live_id}: {e}')
+    # 回退：enter API
     try:
         from crawler.fetcher import DouyinLiveWebFetcher
         f = DouyinLiveWebFetcher(live_id=live_id)
