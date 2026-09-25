@@ -833,6 +833,8 @@ def build_session_report(data_service, session_obj, room):
 # ---------------------------------------------------------------------------
 MP_SIGN_SALT = os.environ.get('MP_SIGN_SALT', 'zmxzs2026signv1')
 MP_TS_WINDOW = 300
+# 人脸命中截图访问口令（<image> 组件无法携带签名头，走 key 校验；与前端 config.FACE_IMAGE_KEY 一致）
+FACE_IMAGE_KEY = os.environ.get('FACE_IMAGE_KEY', 'czface-6m2k9x')
 _TOKEN_INDEX = {}
 _TOKEN_INDEX_TS = [0.0]
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
@@ -951,6 +953,11 @@ def init_mini_program_api(data_service, room_manager):
         path = request.path or ''
         if path == '/api/ping':
             return None  # 存活探针，无敏感数据
+        if path == '/api/mini-program/face-image':
+            # 人脸命中截图：<image> 组件直连，仅 key 校验
+            if (request.args.get('key') or '') != FACE_IMAGE_KEY:
+                return jsonify({'code': 404, 'msg': 'not found'}), 404
+            return None
         ts = request.headers.get('X-Timestamp') or ''
         sign = request.headers.get('X-Sign') or ''
         if not ts or not sign:
@@ -1381,6 +1388,25 @@ def init_mini_program_api(data_service, room_manager):
             logger.warning(f"图片代理失败 {raw[:80]}: {e}")
             return fail(1, '图片加载失败')
 
+    @bp.route('/mini-program/face-image', methods=['GET'])
+    def mini_program_face_image():
+        """人脸命中截图（data/face_hits/）。<image> 组件无法携带签名头，仅 key 校验。query: key, name。"""
+        import re as _re
+        from flask import send_file
+        try:
+            name = os.path.basename(request.args.get('name') or '')
+            if not _re.match(r'^face_[A-Za-z0-9_.-]+\.jpg$', name):
+                return fail(1, '参数错误')
+            path = os.path.join(_DATA_DIR, 'face_hits', name)
+            if not os.path.isfile(path):
+                return fail(1, '图片不存在')
+            resp = send_file(path, mimetype='image/jpeg')
+            resp.headers['Cache-Control'] = 'public, max-age=86400'
+            return resp
+        except Exception as e:
+            logger.error(f"/api/mini-program/face-image 失败: {e}")
+            return fail(1, '图片加载失败')
+
     @bp.route('/mini-program/run-logs', methods=['GET'])
     def mini_program_run_logs():
         """运行日志（订阅消息推送记录）。query: type=live|mic|face|chat|gift, limit。"""
@@ -1492,6 +1518,8 @@ def init_mini_program_api(data_service, room_manager):
                     'content': e.get('content') or '',
                     'success': bool(e.get('success', True)),
                     'kind': e.get('kind') or '',
+                    'score': e.get('score'),
+                    'image': e.get('image') or '',
                 })
             return ok({'list': items, 'total': len(items)})
         except Exception as ex:

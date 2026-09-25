@@ -18,6 +18,10 @@ MATCH_THRESHOLD = 75
 CHECK_INTERVAL = 30
 FFMPEG_TIMEOUT = 15
 
+# 命中截图目录（持久化，供运行日志人脸卡展示）+ 环形保留张数
+FACE_HITS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'face_hits')
+FACE_HITS_KEEP = 50
+
 _logger = None
 _data_service = None
 _last_notify = {}
@@ -107,6 +111,23 @@ def _get_stream_info(live_id):
         _log('warning', f'获取流信息失败 {live_id}: {e}')
         return None, 0, 0
 
+def _prune_face_hits():
+    """命中截图环形清理：只保留最近 FACE_HITS_KEEP 张。"""
+    try:
+        files = [os.path.join(FACE_HITS_DIR, f) for f in os.listdir(FACE_HITS_DIR)
+                 if f.endswith('.jpg')]
+        if len(files) <= FACE_HITS_KEEP:
+            return
+        files.sort(key=os.path.getmtime)
+        for path in files[:-FACE_HITS_KEEP]:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
 def start_face_monitor(logger, data_service):
     """启动人脸监控线程。"""
     global _logger, _data_service
@@ -122,11 +143,19 @@ def start_face_monitor(logger, data_service):
         while True:
             try:
                 now = time.time()
+                # 仅检测后台勾选的行为监控直播间（与连麦/弹幕/礼物同一房间范围，空=不检测）
+                try:
+                    from services.behavior_watch import get_config
+                    watched_rooms = set(str(x) for x in (get_config().get('rooms') or []))
+                except Exception:
+                    watched_rooms = set()
                 live_sessions = (session.query(LiveSession)
                     .filter(LiveSession.status == 'live').all())
 
                 for ls in live_sessions:
                     lid = ls.live_id
+                    if str(lid) not in watched_rooms:
+                        continue
                     try:
                         # 获取流信息和分辨率
                         flv_url, w, h = _get_stream_info(lid)
@@ -155,11 +184,25 @@ def start_face_monitor(logger, data_service):
                             _log('info', f'✓ 人脸匹配! {lid} 相似度={score}% — 推送通知')
                             room = ds.get_live_room(lid)
                             anchor = room.anchor_name if room else lid
+                            # 命中截图落盘（环形保留最近 50 张），供运行日志人脸卡展示
+                            img_name = ''
+                            try:
+                                import uuid as _uuid
+                                os.makedirs(FACE_HITS_DIR, exist_ok=True)
+                                safe_lid = ''.join(ch for ch in str(lid) if ch.isalnum())[:20]
+                                img_name = 'face_%d_%s_%s.jpg' % (int(now), safe_lid, _uuid.uuid4().hex[:8])
+                                os.replace(frame_path, os.path.join(FACE_HITS_DIR, img_name))
+                                _prune_face_hits()
+                            except Exception as e:
+                                _log('warning', f'截图保存失败: {e}')
+                                if os.path.exists(frame_path):
+                                    os.remove(frame_path)
                             # 命中即写检测事件（与推送解耦：无人订阅/推送关闭也留痕）
                             try:
                                 from services.behavior_watch import append_event
                                 append_event('face', '陈泽', anchor,
-                                             f'人脸匹配 相似度={score}%（出现在直播间）')
+                                             f'人脸匹配 相似度={score}%',
+                                             extra={'score': round(float(score), 2), 'image': img_name})
                             except Exception as e:
                                 _log('warning', f'人脸事件记录失败: {e}')
                             try:

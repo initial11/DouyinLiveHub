@@ -373,11 +373,11 @@ def _events_store(events):
     mp_mysql_store.behavior_events_save(events)
 
 
-def append_event(etype, user_name, room_name, content, success=True, kind=''):
-    """命中监控的行为记录一条事件，运行日志页展示。"""
+def append_event(etype, user_name, room_name, content, success=True, kind='', extra=None):
+    """命中监控的行为记录一条事件，运行日志页展示。extra: 附加字段 dict（如人脸的 score/image）。"""
     with _LOCK:
         events = _events_load()
-        events.append({
+        entry = {
             'ts': int(time.time()),
             'etype': etype,
             'user': (user_name or '')[:40],
@@ -385,7 +385,11 @@ def append_event(etype, user_name, room_name, content, success=True, kind=''):
             'content': (content or '')[:1000],
             'success': bool(success),
             'kind': (kind or '')[:20],
-        })
+        }
+        for k, v in (extra or {}).items():
+            if k not in entry:
+                entry[k] = v
+        events.append(entry)
         if len(events) > EVENTS_MAX:
             events = events[-EVENTS_MAX:]
         _events_store(events)
