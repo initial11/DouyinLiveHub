@@ -153,10 +153,17 @@ def start_face_monitor(logger, data_service):
                                 continue
                             _last_notify[lid] = now
                             _log('info', f'✓ 人脸匹配! {lid} 相似度={score}% — 推送通知')
+                            room = ds.get_live_room(lid)
+                            anchor = room.anchor_name if room else lid
+                            # 命中即写检测事件（与推送解耦：无人订阅/推送关闭也留痕）
+                            try:
+                                from services.behavior_watch import append_event
+                                append_event('face', '陈泽', anchor,
+                                             f'人脸匹配 相似度={score}%（出现在直播间）')
+                            except Exception as e:
+                                _log('warning', f'人脸事件记录失败: {e}')
                             try:
                                 from api.mini_program import notify_event
-                                room = ds.get_live_room(lid)
-                                anchor = room.anchor_name if room else lid
                                 notify_event('face', streamer_name=anchor,
                                              streamer_id=lid,
                                              detail=f'陈泽出现在{anchor}直播间')
