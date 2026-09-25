@@ -469,7 +469,7 @@ def _in_dnd(rec):
 
 def notify_event(etype, streamer_name='', streamer_id='', detail='',
                  page='pages/index/index', throttle_seconds=300, title=None,
-                 event_time=None):
+                 event_time=None, skip_streamer_filter=False):
     """主播发生指定类型事件时，向已订阅该类型的用户发送订阅消息。返回发送条数。
 
     event_time：事件真实发生时刻（datetime），开播推送传入「检测命中」时刻，
@@ -507,14 +507,17 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         # 关闭时首页账号跟随推送总开关定死推送（不受传媒监控页订阅开关影响），
         # 非首页账号仍按用户在传媒监控页的订阅开关（subscribed_ids）过滤
         streamer_key = str(streamer_id or '')
-        if rec.get('only_home_streamers', False):
-            if streamer_key != MAIN_STREAMER_ID:
-                continue
-        else:
-            if streamer_key not in HOME_STREAMER_IDS:
-                # 非首页主播必须被用户在传媒监控页订阅才推送（空列表 = 不推）
-                if streamer_key not in [str(x) for x in (rec.get('subscribed_ids') or [])]:
+        if not skip_streamer_filter:
+            # 人脸检测等「被监控行为」类事件绕过主播订阅过滤：
+            # 语义是陈泽出现在勾选的任意直播间，与连麦/弹幕/礼物同一收件人口径
+            if rec.get('only_home_streamers', False):
+                if streamer_key != MAIN_STREAMER_ID:
                     continue
+            else:
+                if streamer_key not in HOME_STREAMER_IDS:
+                    # 非首页主播必须被用户在传媒监控页订阅才推送（空列表 = 不推）
+                    if streamer_key not in [str(x) for x in (rec.get('subscribed_ids') or [])]:
+                        continue
         if _in_dnd(rec):
             continue
         # 通知额度用尽：跳过发送

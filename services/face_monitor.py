@@ -172,6 +172,7 @@ def start_face_monitor(logger, data_service):
             rows = (session.query(SystemEvent)
                     .filter(SystemEvent.event_type == 'face_pushed',
                             SystemEvent.created_at >= get_china_now() - timedelta(days=7))
+                    .order_by(SystemEvent.id.asc())
                     .all())
             for ev in rows:
                 sid = (ev.event_data or {}).get('session_id')
@@ -181,9 +182,16 @@ def start_face_monitor(logger, data_service):
                 _log('info', f'已恢复 {len(_notified_sessions)} 个房间的本场推送标记')
         except Exception as e:
             _log('warning', f'恢复推送标记失败: {e}')
+        finally:
+            try:
+                session.close()
+            except Exception:
+                pass
 
         while True:
+            session = None
             try:
+                session = ds.get_session()
                 now = time.time()
                 # 仅检测后台勾选的行为监控直播间（与连麦/弹幕/礼物同一房间范围，空=不检测）
                 try:
@@ -201,6 +209,7 @@ def start_face_monitor(logger, data_service):
                     # 场次防重：本场已推送过则整场跳过（省 FFmpeg 截帧与百度调用）
                     if _notified_sessions.get(str(lid)) == ls.id:
                         continue
+                    frame_path = ''
                     try:
                         # 获取流信息和分辨率
                         flv_url, w, h = _get_stream_info(lid)
@@ -260,7 +269,8 @@ def start_face_monitor(logger, data_service):
                                 from api.mini_program import notify_event
                                 notify_event('face', streamer_name=anchor,
                                              streamer_id=lid,
-                                             detail=f'陈泽出现在{anchor}直播间')
+                                             detail=f'陈泽出现在{anchor}直播间',
+                                             skip_streamer_filter=True)
                             except Exception as e:
                                 _log('warning', f'人脸推送失败: {e}')
                         else:
@@ -271,10 +281,31 @@ def start_face_monitor(logger, data_service):
 
                     except Exception as e:
                         _log('warning', f'人脸监控房间异常 {lid}: {e}')
+                        try:
+                            session.rollback()
+                        except Exception:
+                            pass
+                        try:
+                            if frame_path and os.path.exists(frame_path):
+                                os.remove(frame_path)
+                        except Exception:
+                            pass
             except Exception as e:
                 _log('warning', f'人脸监控循环异常: {e}')
+                if session is not None:
+                    try:
+                        session.rollback()
+                    except Exception:
+                        pass
+            finally:
+                # 每轮关闭会话：REPEATABLE-READ 下复用会话会冻结在启动快照，
+                # 启动后开播的场次永远不可见；DB 抖动后不回滚会 pending-rollback 卡死
+                if session is not None:
+                    try:
+                        session.close()
+                    except Exception:
+                        pass
             time.sleep(CHECK_INTERVAL)
 
     t = threading.Thread(target=worker, daemon=True)
     t.start()
-    _log('info', '人脸监控线程已启动（仅手机端直播检测，阈值75%）')
