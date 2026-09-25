@@ -1,4 +1,11 @@
-"""单测 WebDouyinLiveFetcher._apply_like_delta 的「监控期间增量」计算。"""
+"""单测 WebDouyinLiveFetcher._apply_like_delta 的点赞水位与平台累计镜像语义。
+
+契约（与实现 docstring 一致）：
+- total>0：total_like_count 直接镜像平台上报的直播间累计总数（与直播间页面显示一致），
+  返回值是「监控期间真实增量」max(0, total - last_seen)，首条只建立水位返回 0；
+- total<=0 且 count>0：兜底按 count 累计；
+- total 回退（乱序/校准）：增量 0，水位保持 max。
+"""
 
 import unittest
 
@@ -10,7 +17,6 @@ def _fresh_stats() -> dict:
         'current_user_count': 0,
         'total_user_count': 0,
         'total_like_count': 0,
-        'like_baseline_total': None,
         'like_last_seen_total': None,
         'total_income': 0,
         'contributor_count': 0,
@@ -18,15 +24,14 @@ def _fresh_stats() -> dict:
 
 
 class ApplyLikeDeltaTests(unittest.TestCase):
-    def test_first_message_with_total_establishes_baseline_and_returns_zero(self):
+    def test_first_message_with_total_establishes_watermark_and_returns_zero(self):
         stats = _fresh_stats()
 
         delta = WebDouyinLiveFetcher._apply_like_delta(stats, count=3, total=100)
 
         self.assertEqual(delta, 0)
-        self.assertEqual(stats['like_baseline_total'], 100)
         self.assertEqual(stats['like_last_seen_total'], 100)
-        self.assertEqual(stats['total_like_count'], 0)
+        self.assertEqual(stats['total_like_count'], 100)  # 镜像平台累计
 
     def test_subsequent_message_returns_total_diff_not_message_count(self):
         stats = _fresh_stats()
@@ -36,17 +41,17 @@ class ApplyLikeDeltaTests(unittest.TestCase):
 
         self.assertEqual(delta, 50)
         self.assertEqual(stats['like_last_seen_total'], 150)
-        self.assertEqual(stats['total_like_count'], 50)
+        self.assertEqual(stats['total_like_count'], 150)
 
     def test_zero_count_but_total_growth_still_counts(self):
-        """关键场景：抖音校准型消息 count=0、total 涨，旧实现会丢，新实现要计入。"""
+        """关键场景：抖音校准型消息 count=0、total 涨，也要计入增量。"""
         stats = _fresh_stats()
         WebDouyinLiveFetcher._apply_like_delta(stats, count=1, total=200)
 
         delta = WebDouyinLiveFetcher._apply_like_delta(stats, count=0, total=350)
 
         self.assertEqual(delta, 150)
-        self.assertEqual(stats['total_like_count'], 150)
+        self.assertEqual(stats['total_like_count'], 350)
 
     def test_total_regression_returns_zero_and_keeps_last_seen(self):
         stats = _fresh_stats()
@@ -57,7 +62,7 @@ class ApplyLikeDeltaTests(unittest.TestCase):
 
         self.assertEqual(delta, 0)
         self.assertEqual(stats['like_last_seen_total'], 700)
-        self.assertEqual(stats['total_like_count'], 200)
+        self.assertEqual(stats['total_like_count'], 700)
 
     def test_fallback_to_count_when_total_missing(self):
         stats = _fresh_stats()
@@ -66,7 +71,7 @@ class ApplyLikeDeltaTests(unittest.TestCase):
 
         self.assertEqual(delta, 4)
         self.assertEqual(stats['total_like_count'], 4)
-        self.assertIsNone(stats['like_baseline_total'])
+        self.assertIsNone(stats['like_last_seen_total'])
 
     def test_noop_when_both_count_and_total_are_zero(self):
         stats = _fresh_stats()
@@ -80,7 +85,7 @@ class ApplyLikeDeltaTests(unittest.TestCase):
 
     def test_accumulates_across_many_messages(self):
         stats = _fresh_stats()
-        # 首条建立基线 1000
+        # 首条建立水位 1000
         WebDouyinLiveFetcher._apply_like_delta(stats, count=10, total=1000)
 
         increments = [
@@ -97,7 +102,7 @@ class ApplyLikeDeltaTests(unittest.TestCase):
 
         self.assertEqual(deltas, [20, 60, 20, 0, 50])
         self.assertEqual(sum(deltas), 150)
-        self.assertEqual(stats['total_like_count'], 150)  # 1150 - 1000
+        self.assertEqual(stats['total_like_count'], 1150)  # 镜像平台累计
         self.assertEqual(stats['like_last_seen_total'], 1150)
 
 

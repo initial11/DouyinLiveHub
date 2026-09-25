@@ -156,19 +156,17 @@ class StatsDashboardMarkupTests(unittest.TestCase):
         with open('static/js/stats.js', encoding='utf-8') as f:
             script = f.read()
 
+        # 2026-09-26 面板重写（Ovation 浅色主题）后的结构标记
         for marker in (
-            'data-dashboard-section="core-metrics"',
-            'data-dashboard-section="trend-chart"',
-            'data-dashboard-section="detail-grid"',
-            'data-metric-card="total-income"',
-            'data-metric-card="total-sessions"',
-            'data-metric-card="total-gifts"',
-            'data-metric-card="total-likes"',
-            'chart-zero-state',
-            'table-panel-header',
-            'empty-panel',
-            'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js',
+            'trend-chart-frame',
+            'trend-chart-canvas',
             'ref="trendChart"',
+            'scroll-area',
+            'seg-btn',
+            'user-header',
+            'page-btn',
+            'search-dropdown',
+            'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js',
         ):
             self.assertIn(marker, html)
 

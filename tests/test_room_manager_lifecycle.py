@@ -50,6 +50,11 @@ class RecordingContributionDataService(FakeDataService):
         super().__init__()
         self.contribution_updates = []
         self.session_stat_updates = []
+        self.like_total_updates = []
+
+    def set_session_like_total(self, session_id, total):
+        self.like_total_updates.append((session_id, total))
+        return True
 
     def update_user_contribution(self, *args, **kwargs):
         self.contribution_updates.append((args, kwargs))
@@ -604,8 +609,7 @@ class RoomManagerLifecycleTest(unittest.TestCase):
         data_service = RecordingContributionDataService()
         manager = self.make_manager(data_service)
         room = room_manager_module.MonitoredRoom("123", manager)
-        # 模拟监控期间已建立点赞基线：之前某条消息 total=100
-        room.stats['like_baseline_total'] = 100
+        # 模拟监控期间已建立点赞水位：之前某条消息 total=100
         room.stats['like_last_seen_total'] = 100
         socketio = FakeSocketIO()
         fetcher = WebDouyinLiveFetcher.__new__(WebDouyinLiveFetcher)
@@ -636,15 +640,16 @@ class RoomManagerLifecycleTest(unittest.TestCase):
         fetcher._handle_like_message(like_msg)
         fetcher._handle_like_message(like_msg)
 
-        # 监控期间增量 = total - last_seen = 120 - 100 = 20
-        self.assertEqual(room.stats["total_like_count"], 20)
+        # 去重后仅一条生效：total_like_count 镜像平台累计 120（增量 20 归属用户）
+        self.assertEqual(room.stats["total_like_count"], 120)
         self.assertEqual(room.stats["like_last_seen_total"], 120)
         # user_contributions 仍按消息 count 归属
         self.assertEqual(room.user_contributions["user-42"]["like_count"], 5)
         self.assertEqual(len(data_service.contribution_updates), 1)
-        # session 入账用 total 差值，而不是 count
-        self.assertEqual(len(data_service.session_stat_updates), 1)
-        self.assertEqual(data_service.session_stat_updates[0][1]["like_count_delta"], 20)
+        # 场次点赞总数走 set_session_like_total 镜像平台累计（5s 节流，去重后一次）
+        self.assertEqual(data_service.like_total_updates, [(77, 120)])
+        # total>0 时不走增量入账
+        self.assertEqual(len(data_service.session_stat_updates), 0)
         self.assertEqual(len(socketio.emitted), 1)
 
     def test_user_messages_falls_back_to_contribution_name_when_messages_are_pruned(self):

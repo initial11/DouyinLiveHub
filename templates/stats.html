@@ -258,7 +258,7 @@
                             <div class="stat-value" v-text="formatNumber(stats.total_gift_count)"></div>
                             <div class="stat-note">弹幕 <span v-text="formatNumber(stats.total_chat_count)"></span></div>
                         </article>
-                        <article class="stat-card tone-danger">
+                        <article class="stat-card tone-danger" title="仅统计本周期内有点赞的场次，零点赞场次不计入分母">
                             <div class="stat-label">总点赞数</div>
                             <div class="stat-value" v-text="formatNumber(stats.total_like_count)"></div>
                             <div class="stat-note">次 · 场均 <span v-text="formatAvgLikes()"></span></div>
@@ -726,19 +726,19 @@
                     </div>
 
                     <div class="user-stat-chips">
-                        <div class="user-stat-chip">
+                        <div class="user-stat-chip" data-chip="messages">
                             <div class="user-stat-chip-label">消息</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.total_messages || 0)"></div>
                         </div>
-                        <div class="user-stat-chip">
+                        <div class="user-stat-chip" data-chip="chat">
                             <div class="user-stat-chip-label">弹幕</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.chat_count || 0)"></div>
                         </div>
-                        <div class="user-stat-chip">
+                        <div class="user-stat-chip" data-chip="gift">
                             <div class="user-stat-chip-label">礼物</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.gift_count || 0)"></div>
                         </div>
-                        <div class="user-stat-chip" title="点赞为累计计数，无消息列表">
+                        <div class="user-stat-chip" data-chip="like" title="点赞为累计计数，无消息列表">
                             <div class="user-stat-chip-label">点赞</div>
                             <div class="user-stat-chip-value" v-text="formatNumber(userMessagesData.stats.like_count || 0)"></div>
                         </div>
