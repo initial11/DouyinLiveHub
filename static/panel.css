@@ -357,6 +357,34 @@ img { max-width: none; }
     .user-chip .user-meta b { font-size: 12.5px; }
 }
 
+@media (max-width: 640px) {
+    /* 窄屏表格转卡片：字段名直接标注在值前，无需左右滑动 */
+    .table-cards thead { display: none; }
+    .table-cards, .table-cards tbody { display: block; }
+    .table-cards tr { display: block; padding: 11px 14px; border-bottom: 1px solid var(--line-2); }
+    .table-cards tbody tr:last-child { border-bottom: 0; }
+    .table-cards td {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        padding: 4px 0;
+        border-bottom: 0;
+    }
+    .table-cards td[data-label]::before {
+        content: attr(data-label);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        flex-shrink: 0;
+    }
+    .table-cards td .clip { max-width: 62%; }
+    .table-cards td.td-r { justify-content: flex-end; }
+    .table-cards td.empty-state { display: block; padding: 30px 10px; text-align: center; }
+    .table-wrap { -webkit-overflow-scrolling: touch; }
+}
+
 /* ---------- 卡片 ---------- */
 
 .card {
