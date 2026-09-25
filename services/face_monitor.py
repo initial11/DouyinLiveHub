@@ -24,7 +24,8 @@ FACE_HITS_KEEP = 50
 
 _logger = None
 _data_service = None
-_last_notify = {}
+# lid -> 已推送的 LiveSession.id：一场直播只推一次，下播自动解锁，重启后场次未变也不会重推
+_notified_sessions = {}
 
 _token_cache = {'token': '', 'expire': 0}
 
@@ -156,6 +157,9 @@ def start_face_monitor(logger, data_service):
                     lid = ls.live_id
                     if str(lid) not in watched_rooms:
                         continue
+                    # 场次防重：本场已推送过则整场跳过（省 FFmpeg 截帧与百度调用）
+                    if _notified_sessions.get(str(lid)) == ls.id:
+                        continue
                     try:
                         # 获取流信息和分辨率
                         flv_url, w, h = _get_stream_info(lid)
@@ -175,12 +179,8 @@ def start_face_monitor(logger, data_service):
                         score, uid = _search_face(frame_path)
 
                         if score is not None and score >= MATCH_THRESHOLD:
-                            # 防重：同房间 30 分钟内只推一次
-                            last = _last_notify.get(lid, 0)
-                            if now - last < 1800:
-                                os.remove(frame_path)
-                                continue
-                            _last_notify[lid] = now
+                            # 命中：登记本场次（后续循环直接跳过本场）
+                            _notified_sessions[str(lid)] = ls.id
                             _log('info', f'✓ 人脸匹配! {lid} 相似度={score}% — 推送通知')
                             room = ds.get_live_room(lid)
                             anchor = room.anchor_name if room else lid
