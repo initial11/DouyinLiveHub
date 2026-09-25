@@ -541,7 +541,7 @@ class DouyinLiveWebFetcher:
                             # 依赖此处写入（避免检测路径内联 enter 被限流拖垮）
                             sec_uid = str(((data.get('user') or {}).get('sec_uid')) or '')
                             if sec_uid:
-                                from api.dynamics import _load_cache as _lc, _save_cache as _sc
+                                from services.anchor_info import _load_cache as _lc, _save_cache as _sc
                                 c = _lc()
                                 if (c.get('secuid:' + str(self.live_id)) or {}).get('sec_uid') != sec_uid:
                                     c['secuid:' + str(self.live_id)] = {'sec_uid': sec_uid, 'ts': int(time.time())}
@@ -804,7 +804,7 @@ class DouyinLiveWebFetcher:
             m_sec = re.search(r'sec_uid[\\":]+([A-Za-z0-9_-]{30,80})', html)
             if m_sec:
                 try:
-                    from api.dynamics import _load_cache, _save_cache
+                    from services.anchor_info import _load_cache, _save_cache
                     c = _load_cache()
                     key = 'secuid:' + str(self.live_id)
                     if not (c.get(key) or {}).get('sec_uid'):
@@ -858,7 +858,7 @@ class DouyinLiveWebFetcher:
         顺带刷新 room_id 文件缓存，WS 连接直接用新号。
         """
         try:
-            from api.dynamics import _get_douyin_fetcher, _douyin_ms_token, _load_cache, _save_cache
+            from services.anchor_info import _get_douyin_fetcher, _douyin_ms_token, _load_cache, _save_cache
             import urllib.parse as _up
 
             fetcher = _get_douyin_fetcher(self.live_id)

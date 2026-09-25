@@ -1120,7 +1120,7 @@ class WebDouyinLiveFetcher:
             session_id = self.current_session_id
             # 下播粉丝数：用于计算本场新增粉丝（下播 - 开播）
             try:
-                from api.dynamics import get_anchor_follower_count
+                from services.anchor_info import get_anchor_follower_count
                 _fol = get_anchor_follower_count(self.live_id)
                 if _fol:
                     data_service.update_session_follower_end(session_id, _fol)
@@ -1225,7 +1225,7 @@ class WebDouyinLiveFetcher:
                 # 都拿不到时保留库中旧值，不覆盖为 NULL
                 avatar_url = anchor_info.get('avatar_url')
                 try:
-                    from api.dynamics import get_anchor_avatar
+                    from services.anchor_info import get_anchor_avatar
                     avatar_url = get_anchor_avatar(self.live_id) or avatar_url
                 except Exception:
                     pass
@@ -1298,7 +1298,7 @@ class WebDouyinLiveFetcher:
             fol_start = getattr(self._fetcher, 'last_follower_count', None)
             if not fol_start:
                 try:
-                    from api.dynamics import get_anchor_follower_count
+                    from services.anchor_info import get_anchor_follower_count
                     fol_start = get_anchor_follower_count(self.live_id)
                 except Exception as _e:
                     self.log.warning(f"获取开播粉丝数失败: {_e}")
@@ -1308,7 +1308,7 @@ class WebDouyinLiveFetcher:
             # 几百毫秒到数秒不等），与竞品显示口径一致；取不到再落到当前时刻
             # 开播粉丝团总人数：webcast/user/profile（主cookie），计算新增粉丝团
             try:
-                from api.dynamics import get_anchor_fansclub_total
+                from services.anchor_info import get_anchor_fansclub_total
                 fc_start = get_anchor_fansclub_total(self.live_id, self._fetcher)
             except Exception:
                 fc_start = None

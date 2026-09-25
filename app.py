@@ -21,7 +21,6 @@ from services.cookie_health import CookieHealthService, COOKIE_HEALTH_TICK_INTER
 from api.rooms import init_rooms_api
 from api.mini_program import init_mini_program_api
 from api.mp_admin import init_mp_admin_api
-from api.dynamics import init_dynamics_api
 from utils.logger import get_logger
 from utils.status_display import StatusDisplay
 
@@ -468,12 +467,6 @@ try:
     start_linkmic_poller(data_service)
 except Exception as _e:
     logger.warning(f'连麦轮询启动失败: {_e}')
-
-# 注册小程序动态页数据源（微博/抖音作品）蓝图
-try:
-    app.register_blueprint(init_dynamics_api(data_service, room_manager))
-except Exception as _e:
-    logger.warning(f'动态接口注册失败: {_e}')
 
 # 注册小程序用户管理（Web 管理面板）蓝图
 app.register_blueprint(init_mp_admin_api(data_service))

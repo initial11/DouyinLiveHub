@@ -1270,7 +1270,7 @@ class DataService:
             if session_obj:
                 session_obj.follower_count_end = int(follower_count)
                 try:
-                    from api.dynamics import get_anchor_fansclub_total
+                    from services.anchor_info import get_anchor_fansclub_total
                     _fc = get_anchor_fansclub_total(session_obj.live_id)
                     if _fc is not None:
                         session_obj.fansclub_end = int(_fc)

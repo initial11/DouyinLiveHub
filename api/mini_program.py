@@ -1664,7 +1664,7 @@ def init_mini_program_api(data_service, room_manager):
         live_id = (request.args.get('live_id') or '').strip()
         if not anchor_sec and live_id:
             try:
-                from api.dynamics import _load_cache
+                from services.anchor_info import _load_cache
                 anchor_sec = ((_load_cache().get('secuid:' + live_id) or {}) or {}).get('sec_uid') or ''
             except Exception:
                 anchor_sec = ''

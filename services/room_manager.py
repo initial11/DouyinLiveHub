@@ -170,7 +170,7 @@ class MonitoredRoom:
                     logger.info(f"[{self.live_id}] 主播已下播，结束场次: session_id={current_session.id}")
                     # 下播粉丝数：用于计算本场新增粉丝
                     try:
-                        from api.dynamics import get_anchor_follower_count
+                        from services.anchor_info import get_anchor_follower_count
                         _fol = get_anchor_follower_count(self.live_id)
                         if _fol:
                             self.manager.data_service.update_session_follower_end(current_session.id, _fol)
@@ -663,7 +663,7 @@ class MonitoredRoom:
             session_id = current_session.id
             # 下播粉丝数：用于计算本场新增粉丝
             try:
-                from api.dynamics import get_anchor_follower_count
+                from services.anchor_info import get_anchor_follower_count
                 _fol = get_anchor_follower_count(self.live_id)
                 if _fol:
                     data_service.update_session_follower_end(session_id, _fol)
@@ -967,7 +967,7 @@ class RoomManager:
             # 恢复归档房间时同样刷新一次，顺带同步最新头像
             def _fill_anchor_info(lid):
                 try:
-                    from api.dynamics import _fetch_anchor_profile
+                    from services.anchor_info import _fetch_anchor_profile
                     profile = _fetch_anchor_profile(lid)
                     if profile:
                         updates = {}
