@@ -167,7 +167,7 @@ def init_mp_admin_api(data_service=None):
         etype = (body.get('etype') or '').strip()
         try:
             from services.behavior_watch import clear_events
-            removed = clear_events(etype if etype in ('chat', 'gift', 'mic') else None)
+            removed = clear_events(etype if etype in ('chat', 'gift', 'mic', 'face') else None)
             return ok({'cleared': True, 'removed': removed})
         except Exception as e:
             logger.error(f'清除行为事件失败: {e}')
@@ -359,7 +359,7 @@ def init_mp_admin_api(data_service=None):
         limit = request.args.get('limit', 100)
         try:
             from services.behavior_watch import list_events
-            lst = list_events(etype if etype in ('chat', 'gift', 'mic') else None, limit)
+            lst = list_events(etype if etype in ('chat', 'gift', 'mic', 'face') else None, limit)
             return ok({'list': lst, 'total': len(lst)})
         except Exception as e:
             return fail(1, str(e))

@@ -457,6 +457,7 @@
                                 <option value="chat">弹幕</option>
                                 <option value="gift">礼物</option>
                                 <option value="mic">连麦</option>
+                                <option value="face">人脸</option>
                             </select>
                         </div>
                         <div class="table-wrap" style="border:1px solid var(--line);border-radius:var(--radius-sm);">
@@ -514,6 +515,10 @@
                                 <option v-for="(name, key) in typeNames" :key="key" :value="key" v-text="name"></option>
                             </select>
                             <button @click="clearPushLogs" class="btn btn-danger-ghost btn-sm">清除日志</button>
+                            <select class="select inline-edit-input" style="width:130px;" v-model="logFilter.etype" @change="loadLogs">
+                                <option value="">全部类型</option>
+                                <option v-for="(name, key) in typeNames" :key="key" :value="key" v-text="name"></option>
+                            </select>
                             <input class="input inline-edit-input" style="width:200px;" v-model="logFilter.openid" placeholder="openid">
                             <select class="select inline-edit-input" style="width:120px;" v-model="logFilter.success">
                                 <option value="all">全部状态</option>
@@ -647,7 +652,7 @@
             users: [],
             userFilter: '',
             logs: [],
-            logFilter: { openid: '', success: 'all' },
+            logFilter: { openid: '', etype: '', success: 'all' },
             showModal: false,
             modalMode: 'create',
             modalError: '',
@@ -732,6 +737,7 @@
                 try {
                     const q = new URLSearchParams({ limit: 200 });
                     if (this.logFilter.openid.trim()) q.set('openid', this.logFilter.openid.trim());
+                    if (this.logFilter.etype) q.set('etype', this.logFilter.etype);
                     if (this.logFilter.success !== 'all') q.set('success', this.logFilter.success);
                     const d = await this.api('/api/mp-admin/push-logs?' + q.toString());
                     this.logs = d.list || [];
