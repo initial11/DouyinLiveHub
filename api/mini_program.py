@@ -118,7 +118,7 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
     开播模板 0hjj...：thing1=达人名称 / thing5=直播主题 / thing4=备注 / time3=开播时间。
     连麦/人脸/弹幕/礼物模板 4oYZ...：thing2=任务名 / thing4=描述 / thing10=备注 / time18=提醒时间。
     """
-    remark = (f'剩余通知次数：{remaining}' if remaining is not None else str(detail or ''))
+    remark = (f'剩余通知次数：{remaining}次' if remaining is not None else str(detail or ''))
     if etype == 'live':
         return {
             'thing1': {'value': (streamer_name or '主播')[:20]},     # 达人名称
@@ -126,11 +126,12 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
             'thing4': {'value': remark[:20]},                        # 备注
             'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
         }
-    # 连麦/人脸/弹幕/礼物共用「工作任务通知」模板：thing2 任务名 / thing4 描述 / thing10 备注 / time18 提醒时间
-    title = TYPE_NAMES.get(etype, '提醒') + '提醒'
+    # 人脸检测（4oYZ 模板）：任务名对齐连麦的【】格式，描述=目标＞命中直播间
+    title = '【人脸检测】' if etype == 'face' else TYPE_NAMES.get(etype, '提醒') + '提醒'
+    desc = ('陈泽＞' + (streamer_name or '主播')) if etype == 'face' else (streamer_name or '主播')
     return {
         'thing2': {'value': title[:20]},
-        'thing4': {'value': (streamer_name or '主播')[:20]},
+        'thing4': {'value': desc[:20]},
         'thing10': {'value': remark[:20]},
         'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
     }
