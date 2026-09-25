@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>仪表盘 - 观星台控制台</title>
+    <title>仪表盘 - 泽门小助手</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="shortcut icon" type="image/svg+xml" href="/favicon.ico">
     <script src="/static/js/vue.min.js"></script>
@@ -104,6 +104,8 @@
         .room-card-actions .btn { min-height: 36px; font-size: 13px; }
 
         @media (max-width: 768px) {
+            .trend-box { height: 200px; }
+            .donut-box { width: 180px; height: 180px; }
             .desktop-rooms { display: none; }
             .room-cards { display: block; }
             .status-note { max-width: none; }
@@ -118,7 +120,7 @@
             <aside class="sidebar">
                 <div class="sidebar-brand">
                     <div class="brand-mark">✦</div>
-                    <div class="brand-name">观星台</div>
+                    <div class="brand-name">泽门小助手</div>
                 </div>
                 <nav class="sidebar-nav">
                     <a class="nav-item active" href="{{ admin_prefix }}">
@@ -135,16 +137,9 @@
                     </a>
                 </nav>
                 <div class="sidebar-foot">
-                    <div class="promo-card">
-                        <div class="promo-title">实时监控运行中<br>开播·连麦·人脸·弹幕</div>
-                        <div class="promo-sub">命中即推送，一场不多漏</div>
-                        <a href="{{ admin_prefix }}/stats" class="promo-btn">查看数据统计</a>
-                    </div>
                     <div class="user-chip">
-                        <span class="chip-avatar">R</span>
                         <div class="user-meta">
-                            <b>root</b>
-                            <span>管理员</span>
+                            <b>管理员</b>
                         </div>
                         <a href="/logout" class="user-exit" title="退出登录">⏻</a>
                     </div>
@@ -161,7 +156,6 @@
                 <!-- 问候头部 -->
                 <div class="page-head">
                     <div>
-                        <div class="greet-eyebrow">Hi, <b>root</b>,</div>
                         <h1>欢迎回来</h1>
                         <div class="status-strip">
                             <div :class="['pill', proxy.enabled ? 'is-ready' : '']" @click="openProxyModal" style="cursor:pointer;" title="代理设置">
@@ -179,10 +173,6 @@
                             <span>🔍</span>
                             <input v-model="roomFilter" type="text" placeholder="搜索直播间…">
                         </label>
-                        <a href="{{ admin_prefix }}/stats" class="bell-btn" title="实时统计">
-                            🔔
-                            <span class="bell-badge" v-text="stats.monitoring_rooms || 0"></span>
-                        </a>
                         <button @click="openAddModal" class="btn btn-primary">＋ 添加直播间</button>
                     </div>
                 </div>

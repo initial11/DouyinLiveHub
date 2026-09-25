@@ -295,19 +295,66 @@ img { max-width: none; }
 
 @media (max-width: 1024px) {
     .layout { margin: 8px; min-height: calc(100vh - 16px); border-radius: 18px; flex-direction: column; }
-    .sidebar { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; }
-    .sidebar-brand { padding: 0 10px 0 0; }
+    .sidebar {
+        flex-flow: row wrap;
+        align-items: center;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 14px 6px;
+    }
+    .sidebar-brand { padding: 4px 8px 4px 0; }
     .sidebar-brand .brand-name { font-size: 17px; }
-    .sidebar-nav { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; padding: 0; }
-    .nav-group { display: none; }
-    .nav-item { white-space: nowrap; padding: 8px 13px; }
-    .nav-item .nav-chevron { display: none; }
-    .sidebar-foot { display: flex; align-items: center; padding: 0; margin-left: auto; }
-    .promo-card { display: none; }
+    .sidebar-foot { margin-left: auto; padding: 0; }
     .user-chip { padding: 0; }
     .user-chip .user-meta span { display: none; }
-    .main { padding: 18px 14px 36px; }
+    .user-chip .user-meta b { font-size: 13px; }
+    .sidebar-nav {
+        order: 3;
+        flex-basis: 100%;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 0 4px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    .sidebar-nav::-webkit-scrollbar { display: none; }
+    .nav-group { display: none; }
+    .nav-item { flex: 0 0 auto; white-space: nowrap; padding: 8px 13px; font-size: 13px; gap: 7px; }
+    .nav-item .nav-ico { width: 19px; height: 19px; font-size: 11.5px; }
+    .nav-item .nav-chevron { display: none; }
+    .main { padding: 16px 14px 36px; }
     .search-pill { width: 160px; }
+}
+
+@media (max-width: 640px) {
+    body { font-size: 13.5px; }
+    .main { padding: 14px 12px 30px; }
+    .page-head { margin-bottom: 14px; }
+    .page-head h1 { font-size: 21px; }
+    .greet-eyebrow { font-size: 13.5px; }
+    .head-actions { width: 100%; }
+    .search-pill { flex: 1; width: auto; min-width: 0; }
+    .btn { padding: 8px 14px; }
+    .stat-value { font-size: 21px; }
+    .stat-label { font-size: 12px; }
+    .stat-note { display: none; }
+    .card-head, .card-body { padding-left: 14px; padding-right: 14px; }
+    .card-head h2 { font-size: 15px; }
+    .table th, .table td { padding: 10px 12px; }
+    .modal-overlay { padding: 10px; }
+    .modal-box { max-height: calc(100vh - 20px); border-radius: 16px; }
+    .modal-body { padding: 14px 14px 16px; }
+    .tabs { gap: 6px; margin-bottom: 12px; }
+    .tab-btn { padding: 8px 13px; font-size: 12.5px; }
+    .pagination { justify-content: center; }
+    .empty-block { min-height: 160px; }
+    .layout { margin: 6px; min-height: calc(100vh - 12px); border-radius: 14px; }
+    .sidebar { padding: 10px 10px; }
+    .sidebar-brand { padding: 0 6px 0 0; }
+    .sidebar-brand .brand-name { font-size: 15px; }
+    .nav-item { padding: 7px 11px; font-size: 13px; gap: 7px; }
+    .user-chip .user-meta b { font-size: 12.5px; }
 }
 
 /* ---------- 卡片 ---------- */
