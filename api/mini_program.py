@@ -234,6 +234,14 @@ def _send_subscribe_message(openid, template_id, page, data,
         'miniprogram_state': 'formal',
     }
     resp = _WX_SESSION.post(url, json=payload, timeout=10).json()
+    if resp.get('errcode') in (40001, 40014, 42001):
+        # access_token 失效（他处刷新/微信侧吊销）：清缓存重取后原地重发一次，
+        # 否则缓存期内（最长约2小时）所有推送持续失败
+        with _ACCESS_TOKEN_LOCK:
+            _ACCESS_TOKEN_CACHE['token'] = ''
+            _ACCESS_TOKEN_CACHE['expires_at'] = 0
+        url = 'https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=%s' % _wechat_access_token()
+        resp = _WX_SESSION.post(url, json=payload, timeout=10).json()
     if resp.get('errcode') == -1:
         # 微信侧系统繁忙：自动重试一次
         time.sleep(0.3)
@@ -1417,8 +1425,12 @@ def init_mini_program_api(data_service, room_manager):
         try:
             etype = (request.args.get('type') or 'live').strip()
             limit = request.args.get('limit', 50)
+            # 仅返回本人推送记录：按网关 token 反查 openid，杜绝跨用户信息泄露。
+            # 反查不到（异常路径）用必不匹配的哨兵值，宁可空也不能回落到全体记录
+            _tok = request.headers.get('X-Token') or ''
+            _me = (_openid_by_token(_tok) or '') if _tok else ''
             from services.push_log import list_push_logs
-            logs = list_push_logs(limit=200, etype=etype) or []
+            logs = list_push_logs(limit=200, etype=etype, openid=_me or '__no_match__') or []
             items = []
             # 各类型推送记录的卡片文案（此前不分类型一律写"开播提醒已推送"）
             type_desc = {

@@ -97,6 +97,9 @@ def init_mp_admin_api(data_service=None):
             if subscribed_ids is not None:
                 ids = [str(x).strip() for x in subscribed_ids if str(x).strip()]
             store[openid] = {
+                # nickname/tool_unlocked 不在本表单内：照 upsert_subscription 用 prev 回填，
+                # 否则每次面板保存都会把用户昵称清空、隐藏工具重新上锁（历史已两次踩坑）
+                'nickname': prev.get('nickname') or '',
                 'types': sorted(set(types)),
                 'only_home_streamers': bool(body.get('only_home_streamers', False)),
                 'dnd_mode': bool(body.get('dnd_mode', False)),
@@ -105,6 +108,7 @@ def init_mp_admin_api(data_service=None):
                 'subscribed_ids': ids,
                 'credit_count': credit,
                 'user_token': prev.get('user_token') or '',
+                'tool_unlocked': bool(prev.get('tool_unlocked') or False),
                 'updated_at': int(time.time()),
             }
             _save_store(store)
