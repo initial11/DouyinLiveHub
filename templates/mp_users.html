@@ -438,7 +438,7 @@
                                 <td class="px-4 py-2.5 text-gray-500 whitespace-nowrap" v-text="fmtTime(ev.ts)"></td>
                                 <td class="px-4 py-2.5">
                                     <span class="inline-block bg-emerald-100 text-emerald-700 rounded px-2 py-0.5 text-xs"
-                                          v-text="behavior.event_names[ev.etype] || ev.etype"></span>
+                                          v-text="behavior.event_names[ev.etype] || typeNames[ev.etype] || ev.etype"></span>
                                 </td>
                                 <td class="px-4 py-2.5" v-text="ev.user"></td>
                                 <td class="px-4 py-2.5" v-text="ev.room"></td>
