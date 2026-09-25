@@ -136,10 +136,26 @@ def start_face_monitor(logger, data_service):
     _data_service = data_service
 
     def worker():
-        from models.database import LiveSession
+        from datetime import timedelta
+        from models.database import LiveSession, SystemEvent, get_china_now
         ds = data_service
         session = ds.get_session()
         _log('info', '人脸监控线程已启动（仅手机端直播检测，阈值75%）')
+
+        # 启动时从 system_events 恢复已推送场次标记（防重启后同场次重复推送）
+        try:
+            rows = (session.query(SystemEvent)
+                    .filter(SystemEvent.event_type == 'face_pushed',
+                            SystemEvent.created_at >= get_china_now() - timedelta(days=7))
+                    .all())
+            for ev in rows:
+                sid = (ev.event_data or {}).get('session_id')
+                if sid and ev.live_id:
+                    _notified_sessions[str(ev.live_id)] = sid
+            if _notified_sessions:
+                _log('info', f'已恢复 {len(_notified_sessions)} 个房间的本场推送标记')
+        except Exception as e:
+            _log('warning', f'恢复推送标记失败: {e}')
 
         while True:
             try:
@@ -184,6 +200,16 @@ def start_face_monitor(logger, data_service):
                             _log('info', f'✓ 人脸匹配! {lid} 相似度={score}% — 推送通知')
                             room = ds.get_live_room(lid)
                             anchor = room.anchor_name if room else lid
+                            # 推送标记落库：重启后同场次也不重推
+                            try:
+                                session.add(SystemEvent(
+                                    live_id=str(lid), anchor_name=anchor,
+                                    event_type='face_pushed',
+                                    event_data={'session_id': ls.id, 'score': score}))
+                                session.commit()
+                            except Exception as e:
+                                session.rollback()
+                                _log('warning', f'推送标记落库失败: {e}')
                             # 命中截图落盘（环形保留最近 50 张），供运行日志人脸卡展示
                             img_name = ''
                             try:
