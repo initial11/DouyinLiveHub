@@ -311,17 +311,13 @@ img { max-width: none; }
     .sidebar-nav {
         order: 3;
         flex-basis: 100%;
-        display: flex;
-        align-items: center;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 6px;
         padding: 8px 0 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
     }
-    .sidebar-nav::-webkit-scrollbar { display: none; }
     .nav-group { display: none; }
-    .nav-item { flex: 0 0 auto; white-space: nowrap; padding: 8px 13px; font-size: 13px; gap: 7px; }
-    .nav-item .nav-ico { width: 19px; height: 19px; font-size: 11.5px; }
+    .nav-item { justify-content: center; white-space: nowrap; padding: 9px 2px; font-size: 12.5px; gap: 0; margin: 0; }
     .nav-item .nav-chevron { display: none; }
     .main { padding: 16px 14px 36px; }
     .search-pill { width: 160px; }
@@ -353,7 +349,7 @@ img { max-width: none; }
     .sidebar { padding: 10px 10px; }
     .sidebar-brand { padding: 0 6px 0 0; }
     .sidebar-brand .brand-name { font-size: 15px; }
-    .nav-item { padding: 7px 11px; font-size: 13px; gap: 7px; }
+    .nav-item { padding: 8px 2px; font-size: 12px; }
     .user-chip .user-meta b { font-size: 12.5px; }
 }
 
