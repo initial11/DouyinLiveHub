@@ -957,6 +957,13 @@ class DouyinLiveWebFetcher:
         try:
             rid = self.room_id
             if not rid:
+                # 重连后新建的 fetcher 实例可能尚未解析房间号：从缓存兜底，
+                # 否则开播通知的直播主题会永远落到"主播开播啦"兜底文案
+                try:
+                    rid = _cache_get_room_id(self.live_id)
+                except Exception:
+                    rid = None
+            if not rid:
                 return None
             url = ('https://webcast.amemv.com/webcast/room/reflow/info/'
                    f'?type_id=0&live_id=1&version_code=99.9.9&app_id=1128&room_id_str={rid}&room_id={rid}')
@@ -1179,9 +1186,20 @@ class DouyinLiveWebFetcher:
         signature = generateSignature(wss)
         wss += f"&signature={signature}"
 
+        # 会话绑定设备：登录 cookie 自带的 ttwid 就是创建该会话的设备身份，
+        # 不能覆盖成服务器注册的 ttwid（会话/设备不匹配 → DEVICE_BLOCKED 415）。
+        # 仅匿名（无登录 cookie）时才用服务器注册的 ttwid 提供访客身份。
+        _acct_cookie = self._build_cookie_header()
+        if _acct_cookie:
+            ws_cookie = _acct_cookie
+        else:
+            ws_cookie = self._build_cookie_header({"ttwid": self.ttwid})
         headers = {
-            "cookie": self._build_cookie_header({"ttwid": self.ttwid}),
+            "cookie": ws_cookie,
             'user-agent': self.user_agent,
+            'origin': 'https://live.douyin.com',
+            'referer': 'https://live.douyin.com/',
+            'accept-language': 'zh-CN,zh;q=0.9',
         }
         self.ws = websocket.WebSocketApp(wss,
                                          header=headers,
