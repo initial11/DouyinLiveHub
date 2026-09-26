@@ -19,6 +19,18 @@ load_dotenv(ROOT / ".env")
 
 import os  # noqa: E402
 
+# ───────── 保险丝（2026-09-26 事故） ─────────
+# 在监控容器内运行 pytest 时，容器环境自带的 DATABASE_URL（生产库）优先级
+# 高于 .env.test，下面的 load 会全部失效，测试会把生产业务表 truncate 掉。
+_database_url = os.environ.get("DATABASE_URL", "")
+if "douyin_live_test" not in _database_url:
+    raise RuntimeError(
+        "拒绝运行测试：DATABASE_URL 未指向 douyin_live_test 测试库（当前="
+        + (_database_url or "<空>")
+        + "）。在监控容器内运行 pytest 会 truncate 生产业务表（2026-09-26 事故）。"
+        "请在宿主机按 tests/.env.test 的 3307 端口运行，或先 docker compose build 固化测试库。"
+    )
+
 import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
