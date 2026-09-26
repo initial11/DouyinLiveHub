@@ -15,6 +15,12 @@ BAIDU_API_KEY = 'ecVxxAg9pp3mnk0izBs7BgG2'
 BAIDU_SECRET_KEY = 'LSYK3xosfbJwVoqvlAyToRTaeZavP2R0'
 FACE_GROUP = 'zemen'
 TENCENT_GROUP = 'zemen_face'  # 腾讯云人员库 GroupId
+
+try:
+    import config as _config
+    HOME_LIVE_IDS = set(str(x) for x in (_config.HOME_COOKIE_LIVE_IDS or ['9896719.', 'woaihualai666', '76084627741']))
+except Exception:
+    HOME_LIVE_IDS = {'9896719.', 'woaihualai666', '76084627741'}
 MATCH_THRESHOLD = 75
 CHECK_INTERVAL = 30
 FFMPEG_TIMEOUT = 15
@@ -75,7 +81,7 @@ def _search_face(image_path):
 
         req = iai_models.SearchFacesRequest()
         req.GroupIds = [TENCENT_GROUP]
-        req.MaxFaceNum = 1
+        req.MaxFaceNum = 15
         req.Image = img_b64
         resp = client.SearchFaces(req)
 
@@ -218,6 +224,9 @@ def start_face_monitor(logger, data_service):
                     watched_rooms = set()
                 live_sessions = (session.query(LiveSession)
                     .filter(LiveSession.status == 'live').all())
+                # 首页三账号任一直播中 → 陈泽不会同时出现在他人房间，跳过人脸检测省配额
+                if any(str(ls.live_id) in HOME_LIVE_IDS for ls in live_sessions):
+                    live_sessions = []
 
                 for ls in live_sessions:
                     lid = ls.live_id
