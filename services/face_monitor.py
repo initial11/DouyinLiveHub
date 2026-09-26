@@ -14,6 +14,7 @@ import requests
 BAIDU_API_KEY = 'ecVxxAg9pp3mnk0izBs7BgG2'
 BAIDU_SECRET_KEY = 'LSYK3xosfbJwVoqvlAyToRTaeZavP2R0'
 FACE_GROUP = 'zemen'
+TENCENT_GROUP = 'zemen_face'  # 腾讯云人员库 GroupId
 MATCH_THRESHOLD = 75
 CHECK_INTERVAL = 30
 FFMPEG_TIMEOUT = 15
@@ -49,34 +50,50 @@ def _baidu_token():
     return d['access_token']
 
 def _search_face(image_path):
-    """发送图片到百度人脸搜索，返回 (score, user_id) 或 (None, None) 表示出错。"""
+    """发送图片到腾讯云人脸搜索（人员库 zemen_face），返回 (score, user_id) 或 (None, None) 表示出错。
+
+    2026-09-27 从百度迁移：百度免费测试包(1000次)已耗尽且协议客户端被限；
+    腾讯云人脸识别 SearchFaces 每月免费 1 万次，Score 口径同为 0~100。"""
     try:
         with open(image_path, 'rb') as f:
             img_b64 = base64.b64encode(f.read()).decode()
     except Exception:
         return None, None
-    for attempt in range(3):
-        try:
-            token = _baidu_token()
-            r = requests.post(
-                f'https://aip.baidubce.com/rest/2.0/face/v3/search?access_token={token}',
-                json={'group_id_list': FACE_GROUP, 'image': img_b64,
-                      'image_type': 'BASE64', 'quality_control': 'LOW'},
-                timeout=15)
-            res = r.json()
-            if res.get('error_code') == 18:
-                time.sleep(1)
-                continue
-            if res.get('error_code'):
-                return None, None
-            user_list = (res.get('result') or {}).get('user_list') or []
-            if user_list:
-                return user_list[0].get('score', 0), user_list[0].get('user_id', '')
+    try:
+        import os
+        from tencentcloud.common import credential
+        from tencentcloud.common.profile.client_profile import ClientProfile
+        from tencentcloud.common.profile.http_profile import HttpProfile
+        from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
+        from tencentcloud.iai.v20200303 import iai_client, models as iai_models
+
+        cred = credential.Credential(
+            os.getenv('TAI_SECRET_ID', ''), os.getenv('TAI_SECRET_KEY', ''))
+        prof = ClientProfile(httpProfile=HttpProfile(endpoint='iai.tencentcloudapi.com',
+                                                     reqTimeout=15))
+        client = iai_client.IaiClient(cred, 'ap-guangzhou', prof)
+
+        req = iai_models.SearchFacesRequest()
+        req.GroupIds = [TENCENT_GROUP]
+        req.MaxFaceNum = 1
+        req.Image = img_b64
+        resp = client.SearchFaces(req)
+
+        best_score = None
+        for res in (resp.Results or []):
+            for cand in (res.Candidates or []):
+                if best_score is None or cand.Score > best_score:
+                    best_score = cand.Score
+        if best_score is None:
             return 0, ''
-        except Exception as e:
-            _log('warning', f'百度搜索异常: {e}')
-            return None, None
-    return None, None
+        return best_score, ''
+    except TencentCloudSDKException as e:
+        _log('warning', f'腾讯人脸搜索失败: {e.message or e}')
+        return None, None
+    except Exception as e:
+        _log('warning', f'腾讯人脸搜索异常: {e}')
+        return None, None
+
 
 def _capture_frame(stream_url, output_path):
     """用 FFmpeg 从直播流中截取一帧。"""

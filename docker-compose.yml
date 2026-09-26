@@ -38,6 +38,9 @@ services:
       - PROXY_TYPE=${PROXY_TYPE:-http}
       # 抖音登录 Cookie（可选，用于接收礼物消息）
       - DOUYIN_COOKIE=${DOUYIN_COOKIE:-}
+      # 腾讯云人脸识别（Key 敏感，.env 已 gitignore）
+      - TAI_SECRET_ID=${TAI_SECRET_ID:-}
+      - TAI_SECRET_KEY=${TAI_SECRET_KEY:-}
       # Socket.IO 配置
       - SOCKETIO_CORS_ALLOWED_ORIGINS=${SOCKETIO_CORS_ALLOWED_ORIGINS:-*}
       - SOCKETIO_ASYNC_MODE=${SOCKETIO_ASYNC_MODE:-threading}
