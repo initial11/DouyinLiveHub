@@ -81,7 +81,7 @@ def _search_face(image_path):
 
         req = iai_models.SearchFacesRequest()
         req.GroupIds = [TENCENT_GROUP]
-        req.MaxFaceNum = 15
+        req.MaxFaceNum = 10
         req.Image = img_b64
         resp = client.SearchFaces(req)
 
