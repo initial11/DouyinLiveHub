@@ -511,7 +511,13 @@ class MonitoredRoom:
                     if _open_sess is not None:
                         logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
                     else:
-                        self._notify_subscribers('live', '主播开播了，快来看看')
+                        import time as _t
+                        _last = MonitoredRoom._last_live_notify.get(self.live_id, 0)
+                        if _t.time() - _last < 120:
+                            logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
+                        else:
+                            MonitoredRoom._last_live_notify[self.live_id] = _t.time()
+                            self._notify_subscribers('live', '主播开播了，快来看看')
                     return True
 
                 # 2) 直播间页面权威检测（低频兜底）：页面 status_str 跨场次权威
