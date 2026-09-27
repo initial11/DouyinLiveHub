@@ -425,6 +425,9 @@ class MonitoredRoom:
                 )
             logger.info(f"房间 {self.live_id} 监控线程已退出")
 
+    # 开播通知去重：同房间 2 分钟内不重复推送
+    _last_live_notify = {}
+
     def _notify_subscribers(self, etype: str, detail: str = ""):
         """订阅消息通知入口（开播/连麦/人脸/弹幕/礼物等事件）。任何异常都不影响监控。"""
         if notify_event is None:
@@ -548,7 +551,13 @@ class MonitoredRoom:
                         if _open_sess is not None:
                             logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
                         else:
-                            self._notify_subscribers('live', '主播开播了，快来看看')
+                            import time as _t
+                            _last = MonitoredRoom._last_live_notify.get(self.live_id, 0)
+                            if _t.time() - _last < 120:
+                                logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
+                            else:
+                                MonitoredRoom._last_live_notify[self.live_id] = _t.time()
+                                self._notify_subscribers('live', '主播开播了，快来看看')
                         return True
 
                 # enter 权威检测（每周期）：reflow/页面都说未开播后，用 enter
@@ -587,7 +596,13 @@ class MonitoredRoom:
                         if _open_sess is not None:
                             logger.info(f'房间 {self.live_id} 已有进行中场次(id={getattr(_open_sess, "id", "?")})，跳过重复开播推送')
                         else:
-                            self._notify_subscribers('live', '主播开播了，快来看看')
+                            import time as _t
+                            _last = MonitoredRoom._last_live_notify.get(self.live_id, 0)
+                            if _t.time() - _last < 120:
+                                logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
+                            else:
+                                MonitoredRoom._last_live_notify[self.live_id] = _t.time()
+                                self._notify_subscribers('live', '主播开播了，快来看看')
                         return True
                     elif is_live is False:
                         # 双权威源一致确认未开播：跳过后续，直接进入下一轮询
