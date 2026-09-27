@@ -33,6 +33,7 @@ _logger = None
 _data_service = None
 # lid -> 已推送的 LiveSession.id：一场直播只推一次，下播自动解锁，重启后场次未变也不会重推
 _notified_sessions = {}
+_session_resolution = {}   # session_id -> (w, h) 首次检测到的分辨率
 
 _token_cache = {'token': '', 'expire': 0}
 
@@ -243,8 +244,12 @@ def start_face_monitor(logger, data_service):
                         if not flv_url:
                             continue
 
-                        # 只检测手机端直播：竖屏(width < height)才有人脸检测意义
-                        if w > 0 and h > 0 and w >= h:
+                        # 只检测手机端直播：以首检分辨率为准（防 PK 切分辨率误触发）
+                        _res_key = str(ls.id)
+                        if _res_key not in _session_resolution and w > 0 and h > 0:
+                            _session_resolution[_res_key] = (w, h)
+                        init_w, init_h = _session_resolution.get(_res_key, (w, h))
+                        if init_w > 0 and init_h > 0 and init_w >= init_h:
                             continue
 
                         # FFmpeg 截帧
