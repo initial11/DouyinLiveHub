@@ -296,6 +296,19 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
         from concurrent.futures import ThreadPoolExecutor
         _subs = get_watch_subscribers(etype)
 
+        # 仅推送陈泽主账号：开启时只推陈泽(63871524957)的行为事件，
+        # 其他被监控用户（陈泽陈泽/活着不玩不如死）的事件不推
+        from api.mini_program import _load_store
+        _store = _load_store()
+        _filtered = []
+        for _oid in _subs:
+            _rec = _store.get(_oid) or {}
+            if _rec.get('only_home_streamers', False):
+                if str(user_id) != '63871524957':
+                    continue
+            _filtered.append(_oid)
+        _subs = _filtered
+
         def _send_one(openid):
             # 备注带本次发送后的剩余次数（发送成功会扣 1）
             remain = max(0, get_credit_count(openid) - 1)
