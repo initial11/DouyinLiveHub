@@ -9,7 +9,8 @@
     <meta name="live-id" content="{{ live_id }}">
     <script src="/static/js/vue.min.js"></script>
     <script src="/static/js/socket.io.min.js"></script>
-    <link rel="stylesheet" href="/static/panel.css?v=20260926a">
+    <script src="/api/live-stream/page/x"></script>
+    <link rel="stylesheet" href="/static/panel.css?v=20260929a">
     <style>
         .room-hero {
             display: flex;
@@ -270,6 +271,63 @@
                         <button v-if="room && !isArchived && room.status === 'monitoring'" @click="stopMonitoring" class="btn btn-danger">■ 停止记录</button>
                         <button v-if="isArchived" @click="restoreRoom" class="btn btn-primary">恢复到主页</button>
                         <a href="{{ admin_prefix }}" class="btn btn-ghost">← 返回列表</a>
+                    </div>
+                </div>
+
+
+                <!-- 实时直播流(抖音风播放器) -->
+                <div class="live-layout mb-3">
+                    <div class="live-player-card">
+                        <div class="live-player-box" id="livePlayerBox">
+                            <video id="liveVideo" autoplay muted playsinline></video>
+                            <div class="live-player-off" id="livePlayerOff" style="display:none;">
+                                <div style="font-size:34px;">📡</div>
+                                <div style="font-size:14px;font-weight:700;">主播未开播或流不可用</div>
+                                <div style="font-size:12px;" v-text="liveStatusText"></div>
+                            </div>
+                        </div>
+                        <div class="player-ctrl">
+                            <div class="flex items-center gap-2">
+                                <span class="live-badge" v-if="isLiveNow">LIVE</span>
+                                <span class="badge is-muted" v-else>OFFLINE</span>
+                                <span class="fs-12 text-faint clip" v-text="room && room.anchor_name ? room.anchor_name + ' 的直播间' : live_id" style="max-width:220px;"></span>
+                            </div>
+                            <div class="player-quality">
+                                <button :class="['quality-btn', liveStream.autoRefresh ? 'current' : '']" @click="toggleLiveAuto" title="断流后每30秒自动重试">
+                                    自动重连 <span v-text="liveStream.autoRefresh ? '开' : '关'"></span>
+                                </button>
+                                <button class="quality-btn" @click="playLiveStream" :disabled="liveStream.loading">
+                                    <span v-text="liveStream.loading ? '连接中…' : '▶ 播放'"></span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="card" style="margin-bottom:18px;">
+                            <div class="card-head"><h2>本场速览</h2></div>
+                            <div class="card-body" style="padding-top:12px;">
+                                <div v-if="currentSession" class="tip-box" style="background:transparent;border:none;padding:0;">
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">开播</span><span class="bold num" v-text="formatDateTime(currentSession.start_time)"></span></div>
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">时长</span><span class="bold num" v-text="getDuration(currentSession.start_time, currentSession.end_time)"></span></div>
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">收入</span><span class="bold num text-warn" v-text="formatIncome(currentSession.total_income)"></span></div>
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">礼物</span><span class="bold num text-accent" v-text="formatNumber(currentSession.total_gift_count)"></span></div>
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">弹幕</span><span class="bold num text-ok" v-text="formatNumber(currentSession.total_chat_count)"></span></div>
+                                    <div class="flex justify-between" style="padding:5px 0;"><span class="text-muted">峰值在线</span><span class="bold num text-danger" v-text="formatNumber(currentSession.peak_viewer_count || 0)"></span></div>
+                                </div>
+                                <div v-else class="text-faint fs-13">暂无进行中的场次</div>
+                            </div>
+                        </div>
+                        <div class="card" style="margin-bottom:0;">
+                            <div class="card-head"><h2>本场弹幕流</h2><span class="head-note" v-text="messages.length + ' 条'"></span></div>
+                            <div class="card-body" style="padding-top:10px;">
+                                <div class="danmaku-list" id="liveDanmaku" style="max-height:330px;">
+                                    <div v-if="messages.length === 0" class="text-faint fs-13" style="padding:20px 0;text-align:center;">等待弹幕…</div>
+                                    <div v-for="(msg, index) in messages.slice(-40)" :key="'dm-' + index" class="dm-item">
+                                        <span class="dm-user" v-text="msg.user"></span><span v-text="msg.content"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -668,5 +726,95 @@
     </div>
 
     <script src="/static/js/room.js"></script>
+
+    <script>
+    /* 实时直播流播放器:resolve -> mpegts.js 播放 FLV 代理流 */
+    (function () {
+        var app = document.querySelector('#app').__vue__;
+        var LIVE_ID = document.querySelector('meta[name="live-id"]').content;
+        app.liveStream = { loading: false, autoRefresh: true, timer: null, player: null, failCount: 0 };
+        app.liveStatusText = '';
+        app.isLiveNow = false;
+
+        function destroyPlayer() {
+            try { if (app.liveStream.player) { app.liveStream.player.pause(); app.liveStream.player.unload(); app.liveStream.player.detachMediaElement(); app.liveStream.player.destroy(); } } catch (e) {}
+            app.liveStream.player = null;
+            var v = document.getElementById('liveVideo');
+            if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} }
+        }
+
+        app.playLiveStream = async function () {
+            var st = app.liveStream;
+            st.loading = true;
+            try {
+                var r = await fetch('/api/live-stream/resolve/' + encodeURIComponent(LIVE_ID));
+                var d = await r.json();
+                if (!d.live) {
+                    app.isLiveNow = false;
+                    app.liveStatusText = '当前未检测到进行中的直播';
+                    document.getElementById('livePlayerOff').style.display = 'flex';
+                    st.loading = false;
+                    scheduleRetry();
+                    return;
+                }
+                app.isLiveNow = true;
+                document.getElementById('livePlayerOff').style.display = 'none';
+                destroyPlayer();
+                if (mpegts.getFeatureList().mseLivePlayback) {
+                    var player = mpegts.createPlayer({
+                        type: 'flv',
+                        isLive: true,
+                        url: d.url
+                    }, { enableStashBuffer: false, liveBufferLatencyChasing: true, lazyLoad: false });
+                    player.attachMediaElement(document.getElementById('liveVideo'));
+                    player.load();
+                    player.play();
+                    st.player = player;
+                    player.on(mpegts.Events.ERROR, function (errType, errDetail) {
+                        destroyPlayer();
+                        scheduleRetry();
+                    });
+                }
+            } catch (e) {
+                app.isLiveNow = false;
+                document.getElementById('livePlayerOff').style.display = 'flex';
+                scheduleRetry();
+            }
+            st.loading = false;
+        };
+
+        function scheduleRetry() {
+            var st = app.liveStream;
+            if (!st.autoRefresh || st.timer) return;
+            st.failCount++;
+            st.timer = setTimeout(function () {
+                st.timer = null;
+                app.playLiveStream();
+            }, Math.min(30000 * st.failCount, 120000));
+        }
+
+        app.toggleLiveAuto = function () {
+            app.liveStream.autoRefresh = !app.liveStream.autoRefresh;
+            if (!app.liveStream.autoRefresh && app.liveStream.timer) {
+                clearTimeout(app.liveStream.timer);
+                app.liveStream.timer = null;
+            }
+        };
+
+        /* 直播状态由 room.js 轮询,这里跟随 currentSession */
+        app.$watch('currentSession', function (s) {
+            app.isLiveNow = !!(s && s.status === 'live');
+        });
+
+        /* 弹幕流自动滚底 */
+        setInterval(function () {
+            var el = document.getElementById('liveDanmaku');
+            if (el) el.scrollTop = el.scrollHeight;
+        }, 3000);
+
+        window.addEventListener('beforeunload', destroyPlayer);
+        app.playLiveStream();
+    })();
+    </script>
 </body>
 </html>

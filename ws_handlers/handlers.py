@@ -1496,7 +1496,7 @@ class WebDouyinLiveFetcher:
         的误报源），但本名单只含本房间粉丝团成员，且被监控用户在自己房间
         开播的场景由下方 anchor 归属排除兜底。"""
         try:
-            from services.behavior_watch import get_config, append_event, notify_monitored_mic
+            from services.behavior_watch import get_config, append_event, notify_monitored_mic, is_watching_room
             cfg = get_config()
             monitored = {}
             for u in (cfg.get('users') or []):
@@ -1528,7 +1528,8 @@ class WebDouyinLiveFetcher:
             for m_uid, display in sorted(hit - active):
                 self.log.info(f"[连麦] {display}({m_uid}) 在 {room_label} 连麦中")
                 try:
-                    append_event('mic', display, room_label, '连麦中', True)
+                    if is_watching_room(self.live_id, 'mic'):
+                        append_event('mic', display, room_label, '连麦中', True)
                 except Exception:
                     pass
                 try:

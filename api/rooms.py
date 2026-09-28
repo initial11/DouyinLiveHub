@@ -92,7 +92,9 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                     'live_status': live_status,  # 直播状态: live/offline
                     'is_monitor_alive': is_monitor_alive,  # 监控线程是否活跃
                     'is_archived': bool(room.archived_at or room.status == 'archived'),
-                    'archived_at': room.archived_at.isoformat() if room.archived_at else None
+                    'archived_at': room.archived_at.isoformat() if room.archived_at else None,
+                    'hidden': bool(room.hidden),
+                    'watch_config': room.watch_config or {}
                 }
 
                 result.append(room_dict)
@@ -270,6 +272,37 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
         except Exception as e:
             logger.error(f"停止房间监控失败: {e}")
             return jsonify({'error': '服务器内部错误，请稍后重试（详情见服务端日志）'}), 500
+
+
+    @rooms_bp.route('/<live_id>/watch-config', methods=['GET', 'POST'])
+    def watch_config_api(live_id):
+        """房间级监控开关:GET 读取 / POST 保存。
+        body: {chat?: bool, face?: bool, mic?: bool, gift?: bool, hidden?: bool}
+        缺省(键不存在/null)一律视为开启。"""
+        try:
+            room = data_service.get_live_room(live_id)
+            if not room:
+                return jsonify({'error': '房间不存在'}), 404
+            if request.method == 'GET':
+                return jsonify({'live_id': live_id, 'watch_config': room.watch_config or {},
+                                'hidden': bool(room.hidden)})
+            data = request.get_json(silent=True) or {}
+            cur = dict(room.watch_config or {})
+            for k in ('chat', 'face', 'mic', 'gift'):
+                if k in data:
+                    cur[k] = bool(data[k])
+            updates = {'watch_config': cur}
+            if 'hidden' in data:
+                updates['hidden'] = bool(data['hidden'])
+            if not data_service.update_live_room(live_id, **updates):
+                return jsonify({'error': '房间不存在'}), 404
+            data_service.log_system_event(live_id, 'watch_config',
+                                          '房间监控开关更新: %s' % cur)
+            return jsonify({'saved': True, 'watch_config': cur,
+                            'hidden': updates.get('hidden', bool(room.hidden))})
+        except Exception as e:
+            logger.error(f'房间监控开关保存失败: {e}')
+            return jsonify({'error': '服务器内部错误'}), 500
 
     @rooms_bp.route('/<live_id>', methods=['DELETE'])
     def delete_room(live_id):

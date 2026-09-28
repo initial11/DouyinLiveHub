@@ -98,9 +98,20 @@ def remove_user(uid):
     return False
 
 
-def is_watching_room(live_id):
+def is_watching_room(live_id, etype=None):
+    """房间是否被监控;etype 给定时再查房间级开关(chat/face/mic/gift,缺省开)。"""
     cfg = get_config()
-    return str(live_id) in [str(x) for x in cfg['rooms']]
+    if str(live_id) not in [str(x) for x in cfg['rooms']]:
+        return False
+    if etype:
+        try:
+            from services.data_service import DataService
+            room = DataService().get_live_room(live_id)
+            if room and room.watch_config:
+                return room.watch_config.get(etype, True)
+        except Exception:
+            pass
+    return True
 
 
 def match_user(nickname, user_id):
@@ -265,6 +276,14 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
             return False
         if str(live_id) not in [str(x) for x in cfg['rooms']]:
             return False
+        # 房间级开关:该房间的此行为类型被关则不推送不记录
+        try:
+            from services.data_service import DataService
+            _room = DataService().get_live_room(live_id)
+            if _room and _room.watch_config and not _room.watch_config.get(etype, True):
+                return False
+        except Exception:
+            pass
         user = match_user(nickname, user_id)
         if not user:
             return False

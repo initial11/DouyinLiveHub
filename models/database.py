@@ -29,6 +29,7 @@ class LiveRoom(Base):
     anchor_id = Column(String(50), nullable=True, comment='主播ID')
     avatar_url = Column(String(500), nullable=True, comment='主播头像URL')
     hidden = Column(Boolean, nullable=False, default=False, comment='是否隐藏：不在首页/小程序展示，仅管理面板可见')
+    watch_config = Column(SQLAlchemyJSON, nullable=True, comment='房间级监控开关 {chat,face,mic,gift}:null/缺键=开')
     status = Column(String(20), nullable=False, default='stopped', comment='监控状态: monitoring/stopped/offline/error/archived')
     monitor_type = Column(String(10), nullable=False, default='manual', comment='监控类型: 24h/manual')
     auto_reconnect = Column(Boolean, nullable=False, default=False, comment='是否自动重连')

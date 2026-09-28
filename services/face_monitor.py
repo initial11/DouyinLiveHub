@@ -234,6 +234,14 @@ def start_face_monitor(logger, data_service):
                     lid = ls.live_id
                     if str(lid) not in watched_rooms:
                         continue
+                    # 房间级人脸开关(watch_config.face,缺省开)
+                    try:
+                        from services.data_service import DataService
+                        _wc = DataService().get_live_room(lid)
+                        if _wc and _wc.watch_config and not _wc.watch_config.get('face', True):
+                            continue
+                    except Exception:
+                        pass
                     # 场次防重：本场已推送过则整场跳过（省 FFmpeg 截帧与百度调用）
                     if _notified_sessions.get(str(lid)) == ls.id:
                         continue

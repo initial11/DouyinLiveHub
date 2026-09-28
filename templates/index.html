@@ -7,7 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="shortcut icon" type="image/svg+xml" href="/favicon.ico">
     <script src="/static/js/vue.min.js"></script>
-    <link rel="stylesheet" href="/static/panel.css?v=20260926a">
+    <link rel="stylesheet" href="/static/panel.css?v=20260929a">
     <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
     <style>
         .status-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
@@ -92,7 +92,8 @@
         .mini-kpi .mk-label { color: var(--muted); font-size: 12px; }
 
         /* 房间表 */
-        .room-cell .room-anchor { font-weight: 700; }
+        .room-cell .room-anchor { font-weight: 700; color: var(--ink); text-decoration: none; }
+        .room-cell .room-anchor:hover { color: var(--accent-strong); text-decoration: underline; }
         .room-cell .room-id { color: var(--faint); font-size: 12px; font-family: Consolas, monospace; }
         .row-actions { display: flex; flex-wrap: wrap; gap: 2px; }
 
@@ -298,7 +299,7 @@
                                         <span class="clip bold" v-text="room.live_id" :title="room.live_id"></span>
                                     </td>
                                     <td class="room-cell">
-                                        <span class="clip room-anchor" v-text="room.anchor_name || '-'" :title="room.anchor_name || '-'"></span>
+                                        <a class="clip room-anchor room-link" :href="adminPrefix + '/room/' + room.live_id" v-text="room.anchor_name || '-'" :title="'进入直播间: ' + (room.anchor_name || '-')"></a>
                                     </td>
                                     <td>
                                         <span :class="['badge', getMonitorStatusClass(room)]" v-text="getMonitorStatusText(room)"></span>
@@ -319,6 +320,8 @@
                                             <button v-if="!getIsMonitoring(room)" @click="startRoom(room.live_id)" class="link-action is-ok">启动</button>
                                             <button v-if="getIsMonitoring(room)" @click="stopRoom(room.live_id)" class="link-action is-warn">停止</button>
                                             <button @click="archiveRoom(room.live_id)" class="link-action is-danger">归档</button>
+                                            <button @click="openWatchModal(room)" class="link-action">设置</button>
+                                            <button @click="askHardDelete(room)" class="link-action is-danger">删除</button>
                                         </div>
                                     </td>
                                 </tr>
@@ -331,7 +334,7 @@
                             <div class="empty-ico">🛰</div>
                             <div class="empty-title">暂无匹配的直播间</div>
                         </div>
-                        <article v-for="room in filteredRooms" :key="'mobile-' + room.id" class="room-card-item">
+                        <article v-for="room in filteredRooms" :key="'mobile-' + room.id" class="room-card-item" @click="goToRoom(room.live_id)" style="cursor:pointer;">
                             <div class="room-card-top">
                                 <div class="min-w-0">
                                     <div class="clip mono text-faint" v-text="room.live_id" :title="room.live_id"></div>
@@ -354,6 +357,8 @@
                                 <button v-if="!getIsMonitoring(room)" @click="startRoom(room.live_id)" class="btn btn-ok btn-sm">启动</button>
                                 <button v-if="getIsMonitoring(room)" @click="stopRoom(room.live_id)" class="btn btn-warn btn-sm">停止</button>
                                 <button @click="archiveRoom(room.live_id)" class="btn btn-danger-ghost btn-sm">归档</button>
+                                <button @click.stop="openWatchModal(room)" class="btn btn-ghost btn-sm">设置</button>
+                                <button @click.stop="askHardDelete(room)" class="btn btn-danger-ghost btn-sm">删除</button>
                             </div>
                         </article>
                     </div>
@@ -471,6 +476,73 @@
                             <span v-text="cookieSaving ? '保存中...' : '保存并应用'"></span>
                         </button>
                     </div>
+                </div>
+            </div>
+        </div>
+
+
+        <!-- 房间监控设置(房间级开关) -->
+        <div v-if="showWatchModal" class="modal-overlay" @click.self="closeWatchModal">
+            <div class="modal-box" style="max-width:420px;">
+                <div class="modal-head">
+                    <h3>房间监控设置</h3>
+                    <button class="modal-close" @click="closeWatchModal">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="tip-box">
+                        <div class="flex justify-between"><span>直播间</span><span class="bold" v-text="watchModal.live_id"></span></div>
+                        <div class="flex justify-between"><span>主播</span><span class="bold" v-text="watchModal.anchor_name || '未知'"></span></div>
+                    </div>
+                    <div class="watch-switches mt-3">
+                        <label class="check-item" :class="watchModal.cfg.chat ? 'on' : ''">
+                            <input type="checkbox" v-model="watchModal.cfg.chat"> 弹幕检测
+                        </label>
+                        <label class="check-item" :class="watchModal.cfg.face ? 'on' : ''">
+                            <input type="checkbox" v-model="watchModal.cfg.face"> 人脸检测
+                        </label>
+                        <label class="check-item" :class="watchModal.cfg.mic ? 'on' : ''">
+                            <input type="checkbox" v-model="watchModal.cfg.mic"> 连麦检测
+                        </label>
+                        <label class="check-item" :class="watchModal.cfg.gift ? 'on' : ''">
+                            <input type="checkbox" v-model="watchModal.cfg.gift"> 礼物检测
+                        </label>
+                        <label class="check-item" :class="watchModal.cfg.hidden ? 'on' : ''">
+                            <input type="checkbox" v-model="watchModal.cfg.hidden"> 隐藏(仅面板可见)
+                        </label>
+                    </div>
+                    <div class="tip-box mt-3">关闭后该房间对应行为不再检测/推送;重新打开即时恢复。</div>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn btn-ghost" @click="closeWatchModal">取消</button>
+                    <button class="btn btn-primary" @click="saveWatchModal" :disabled="watchModal.saving">
+                        <span v-text="watchModal.saving ? '保存中...' : '保存'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 永久删除确认 -->
+        <div v-if="showDeleteModal" class="modal-overlay" @click.self="closeDeleteModal">
+            <div class="modal-box" style="max-width:420px;">
+                <div class="modal-head">
+                    <h3>永久删除直播间</h3>
+                    <button class="modal-close" @click="closeDeleteModal">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="notice danger" style="flex-direction:column;align-items:stretch;gap:6px;">
+                        <div>即将永久删除房间 <span class="bold" v-text="deleteModal.live_id"></span>(<span v-text="deleteModal.anchor_name"></span>)</div>
+                        <div>该房间全部历史数据(弹幕/礼物/场次/贡献榜)将被<b>不可恢复地删除</b>。如仅想移出列表,请用「归档」。</div>
+                    </div>
+                    <div class="field mt-3">
+                        <label>输入房间ID以确认:<span class="bold" v-text="deleteModal.live_id"></span></label>
+                        <input class="input mono" v-model="deleteModal.confirm" type="text" :placeholder="deleteModal.live_id">
+                    </div>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn btn-ghost" @click="closeDeleteModal">取消</button>
+                    <button class="btn btn-danger" @click="doHardDelete" :disabled="deleteModal.confirm !== deleteModal.live_id || deleteModal.saving">
+                        <span v-text="deleteModal.saving ? '删除中...' : '确认永久删除'"></span>
+                    </button>
                 </div>
             </div>
         </div>
