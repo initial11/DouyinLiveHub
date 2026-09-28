@@ -217,11 +217,6 @@ def serve_fansclub_img(filename):
 ADMIN_URL_PREFIX = os.getenv('ADMIN_URL_PREFIX', '/admin-7x9k2')
 
 
-# 面板实时流 API(reflow 取流 + FLV 代理,登录后 flv.js 播放)
-from api.live_stream import register_live_stream
-register_live_stream(app)
-
-
 @app.route(ADMIN_URL_PREFIX)
 def index():
     """首页 - 房间列表"""
