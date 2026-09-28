@@ -12,6 +12,8 @@ const app = new Vue({
         cookieSaving: false,
         cookieChecking: false,
         showEditModal: false,
+        showWatchModal: false,
+        watchModal: { live_id: '', anchor_name: '', saving: false, cfg: { chat: true, face: true, mic: true, gift: true, hidden: false } },
         newRoom: {
             live_id: ''
         },
@@ -86,6 +88,37 @@ const app = new Vue({
         }
     },
     methods: {
+
+        async openWatchModal(room) {
+            this.watchModal.live_id = room.live_id;
+            this.watchModal.anchor_name = room.anchor_name;
+            try {
+                const response = await fetch('/api/rooms/' + encodeURIComponent(room.live_id) + '/watch-config');
+                const d = await response.json();
+                const cfg = (d && d.watch_config) || {};
+                this.watchModal.cfg = {
+                    chat: cfg.chat !== false, face: cfg.face !== false,
+                    mic: cfg.mic !== false, gift: cfg.gift !== false,
+                    hidden: !!(d && d.hidden)
+                };
+            } catch (e) {
+                this.watchModal.cfg = { chat: true, face: true, mic: true, gift: true, hidden: !!room.hidden };
+            }
+            this.showWatchModal = true;
+        },
+        closeWatchModal() { this.showWatchModal = false; },
+        async saveWatchModal() {
+            this.watchModal.saving = true;
+            try {
+                await fetch('/api/rooms/' + encodeURIComponent(this.watchModal.live_id) + '/watch-config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...this.watchModal.cfg })
+                });
+                this.showWatchModal = false;
+                this.loadRooms();
+            } finally { this.watchModal.saving = false; }
+        },
         async loadRooms() {
             try {
                 await this.loadHomeOrder();
