@@ -1026,6 +1026,16 @@ class DouyinLiveWebFetcher:
                 self.log.debug("直播间状态响应缺少 room_status 字段")
                 return False
 
+            # 顺带缓存直播主题（enter 响应 data[0].title）——开播通知 thing5 用；
+            # 之前只有 reflow 兜底路径才缓存,主路径推送时刻现场请求常失败,主题总落兜底文案
+            try:
+                _rooms = data.get('data')
+                _t = str(((_rooms[0] if isinstance(_rooms, list) and _rooms else {}) or {}).get('title') or '').strip()
+                if _t:
+                    self.last_room_title = _t
+            except Exception:
+                pass
+
             # 处理主播信息
             if user and isinstance(user, dict):
                 user_id = user.get('id_str')

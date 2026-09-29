@@ -280,7 +280,8 @@ def _send_subscribe_message(openid, template_id, page, data,
         from services.push_log import append_push_log
         append_push_log(openid, etype or '', template_id, page, success,
                         errcode=resp.get('errcode'), errmsg=resp.get('errmsg'),
-                        streamer=streamer, source=source, detail=detail, ts=ts)
+                        streamer=streamer, source=source, detail=detail, ts=ts,
+                        title=(data.get('thing5') or {}).get('value', '') if etype == 'live' else '')
     except Exception as e:
         logger.warning(f'推送日志记录失败: {e}')
     return success

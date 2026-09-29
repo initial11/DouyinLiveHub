@@ -28,7 +28,7 @@ def _save(logs):
     mp_mysql_store.push_logs_save(logs)
 
 
-def append_push_log(openid, etype, template_id, page, success, errcode=None, errmsg=None, streamer='', source='event', detail='', ts=None):
+def append_push_log(openid, etype, template_id, page, success, errcode=None, errmsg=None, streamer='', source='event', detail='', ts=None, title=''):
     """记录一次订阅消息发送。source: event=事件触发 / test=手动测试。ts 可指定事件真实时刻（如开播命中时刻）。
 
     detail: 事件摘要（人脸=命中说明、弹幕=内容等），小程序运行日志页展示用。"""
@@ -40,6 +40,7 @@ def append_push_log(openid, etype, template_id, page, success, errcode=None, err
         'template_id': template_id,
         'page': page,
         'streamer': streamer or '',
+        'title': title or '',
         'detail': detail or '',
         'success': bool(success),
         'errcode': errcode,
