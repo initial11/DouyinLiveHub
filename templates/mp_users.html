@@ -537,6 +537,7 @@
                                     <th>类型</th>
                                     <th>来源</th>
                                     <th>主播</th>
+                                    <th>直播主题</th>
                                     <th>结果</th>
                                     <th>错误信息</th>
                                     <th class="th-r">操作</th>
@@ -544,7 +545,7 @@
                             </thead>
                             <tbody>
                                 <tr v-if="logs.length === 0">
-                                    <td colspan="8" class="empty-state">暂无推送记录</td>
+                                    <td colspan="9" class="empty-state">暂无推送记录</td>
                                 </tr>
                                 <tr v-for="(l, i) in logs" :key="i">
                                     <td data-label="时间" class="text-muted" style="white-space:nowrap;" v-text="fmtTime(l.ts)"></td>
@@ -552,6 +553,7 @@
                                     <td data-label="类型"><span class="badge is-accent" v-text="typeName(l.etype)"></span></td>
                                     <td data-label="来源" class="text-muted" v-text="l.source === 'test' ? '手动测试' : '事件触发'"></td>
                                     <td data-label="主播" class="text-muted" v-text="l.streamer || '-'"></td>
+                                    <td data-label="直播主题" class="fs-12 clip" style="max-width:170px;" :title="l.title || ''" v-text="l.title || (l.etype === 'live' ? '-' : '')"></td>
                                     <td data-label="结果">
                                         <span v-if="l.success" class="bold text-ok">成功</span>
                                         <span v-else class="bold text-danger">失败</span>
