@@ -428,7 +428,7 @@ class MonitoredRoom:
     # 开播通知去重：同房间 2 分钟内不重复推送
     _last_live_notify = {}
 
-    def _notify_subscribers(self, etype: str, detail: str = ""):
+    def _notify_subscribers(self, etype: str, detail: str = "", title=None):
         """订阅消息通知入口（开播/连麦/人脸/弹幕/礼物等事件）。任何异常都不影响监控。"""
         if notify_event is None:
             return
@@ -437,9 +437,11 @@ class MonitoredRoom:
             room = self.manager.data_service.get_live_room(self.live_id)
             if room and getattr(room, 'anchor_name', None):
                 anchor_name = room.anchor_name
-            # 开播通知带真实直播主题（reflow 接口 room.title），取不到时回退默认文案
-            title = None
-            if etype == 'live' and self.fetcher:
+            # 开播通知带真实直播主题。开播推送发生在正式 fetcher 创建之前
+            # （self.fetcher 尚为 None），标题必须由调用方从检测实例传入；
+            # 正式 fetcher 存在时（重连等场景）才作 fallback
+            title = title or None
+            if etype == 'live' and not title and self.fetcher:
                 try:
                     title = self.fetcher.get_room_title()
                 except Exception:
@@ -517,7 +519,7 @@ class MonitoredRoom:
                             logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
                         else:
                             MonitoredRoom._last_live_notify[self.live_id] = _t.time()
-                            self._notify_subscribers('live', '主播开播了，快来看看')
+                            self._notify_subscribers('live', '主播开播了，快来看看', title=getattr(temp_fetcher, 'last_room_title', None))
                     return True
 
                 # 2) 直播间页面权威检测（低频兜底）：页面 status_str 跨场次权威
@@ -563,7 +565,7 @@ class MonitoredRoom:
                                 logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
                             else:
                                 MonitoredRoom._last_live_notify[self.live_id] = _t.time()
-                                self._notify_subscribers('live', '主播开播了，快来看看')
+                                self._notify_subscribers('live', '主播开播了，快来看看', title=getattr(temp_fetcher, 'last_room_title', None))
                         return True
 
                 # enter 权威检测（每周期）：reflow/页面都说未开播后，用 enter
@@ -582,6 +584,14 @@ class MonitoredRoom:
                         is_live = None
 
                     if is_live:
+                        # enter 响应 data[0].title —— 推送主题用（与 get_room_status 缓存同源）
+                        try:
+                            _rooms = enter_data.get('data')
+                            _t = str(((_rooms[0] if isinstance(_rooms, list) and _rooms else {}) or {}).get('title') or '').strip()
+                            if _t:
+                                temp_fetcher.last_room_title = _t
+                        except Exception:
+                            pass
                         logger.info(f"房间 {self.live_id} enter 权威检测命中开播")
                         self.detected_live_at = self.detected_live_at or datetime.now()
                         try:
@@ -608,7 +618,7 @@ class MonitoredRoom:
                                 logger.info(f'房间 {self.live_id} 距上次开播通知不足2分钟，跳过')
                             else:
                                 MonitoredRoom._last_live_notify[self.live_id] = _t.time()
-                                self._notify_subscribers('live', '主播开播了，快来看看')
+                                self._notify_subscribers('live', '主播开播了，快来看看', title=getattr(temp_fetcher, 'last_room_title', None))
                         return True
                     elif is_live is False:
                         # 双权威源一致确认未开播：跳过后续，直接进入下一轮询
