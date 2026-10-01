@@ -155,6 +155,7 @@ _PROFILE_PAUSE_UNTIL = [0.0]
 _TTWID_LOCK = threading.Lock()
 _active_ttwid = ['']
 _ttwid_dead_at = [0.0]     # 上次判死时间，用于注册冷却
+_last_ttwid = ['']         # 最近一个被弃用/活跃的 ttwid，冷却期回退用（空值必败）
 
 
 # enter 接口出口：机房 IP 对 enter 有行为级风控（直连间歇性 200 空响应，2026-09-13 实测
@@ -191,13 +192,17 @@ def _get_active_ttwid():
         now = time.time()
         if _active_ttwid[0]:
             return _active_ttwid[0]
-        # 冷却：上次判死 60s 内不重复注册，防止连环空响应刷注册接口
-        if now - _ttid_dead_at_cooldown_helper() < 60:
-            return ''
+        # 冷却 5s 防注册接口被刷；冷却期回退旧值而非空值——
+        # 空 ttwid 的 enter 请求 100% 空响应（2026-10-01 实测定罪），
+        # 旧值哪怕被拉黑也保留自愈机会，比必败请求强
+        if now - _ttid_dead_at_cooldown_helper() < 5:
+            return _last_ttwid[0]
         t = _register_ttwid()
         if t:
             _active_ttwid[0] = t
-        return t
+            _last_ttwid[0] = t
+            return t
+        return _last_ttwid[0]
 
 
 def _ttid_dead_at_cooldown_helper():
@@ -209,6 +214,7 @@ def _invalidate_ttwid():
     with _TTWID_LOCK:
         if _active_ttwid[0]:
             _ttwid_dead_at[0] = time.time()
+            _last_ttwid[0] = _active_ttwid[0]
             _active_ttwid[0] = ''
             get_logger('liveMan', '').debug('ttwid 已失效，enter 下次调用将重新注册')
 
