@@ -1715,14 +1715,20 @@ def init_mini_program_api(data_service, room_manager):
                 anchor_sec = ''
         if not user_sec or not anchor_sec:
             return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
+        # 2026-10-01: 灯牌查询专用 Cookie(douyin_cookie_fansclub.txt,与主 cookie 完全隔离,
+        # 仅本接口使用,不参与任何房间监控/采集);回退主 cookie 文件。
+        # 注意新版 cookie 7000+ 字符,严禁 [:2000] 截断——sessionid 被切必被 10011 拒(实测定罪)
         cookie = ''
-        try:
-            ck_path = os.path.join(os.path.dirname(os.path.dirname(
-                os.path.abspath(__file__))), 'data', 'douyin_cookie.txt')
-            with open(ck_path, encoding='utf-8') as f:
-                cookie = f.read().strip()
-        except Exception:
-            pass
+        for _ck_name in ('douyin_cookie_fansclub.txt', 'douyin_cookie.txt'):
+            try:
+                _ck_path = os.path.join(os.path.dirname(os.path.dirname(
+                    os.path.abspath(__file__))), 'data', _ck_name)
+                with open(_ck_path, encoding='utf-8') as f:
+                    cookie = f.read().strip()
+                if cookie:
+                    break
+            except Exception:
+                continue
         if not cookie:
             return fail(1, '未配置抖音 Cookie')
         try:
@@ -1731,7 +1737,7 @@ def init_mini_program_api(data_service, room_manager):
                 params={'aid': '6383', 'device_platform': 'web',
                         'sec_target_uid': user_sec, 'sec_anchor_id': anchor_sec},
                 headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                         'Referer': 'https://www.douyin.com/', 'Cookie': cookie[:2000]},
+                         'Referer': 'https://www.douyin.com/', 'Cookie': cookie},
                 timeout=(3, 8))
             data = ((r.json() or {}).get('data') or {})
             ud = (data.get('user_data') or {})
