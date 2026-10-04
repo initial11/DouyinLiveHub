@@ -1432,13 +1432,15 @@ class WebDouyinLiveFetcher:
                             self.log.info(f"[连麦观测] FansclubMessage已存样本 {fname}")
                         except Exception as se:
                             self.log.debug(f"[连麦观测] 粉丝团样本落盘失败: {se}")
-                    # 在麦粉丝团成员名单快照：被监控用户连麦检测的载体
-                    self._detect_monitored_linkmic(data)
+                    # 2026-10-04 停用:该消息实为粉丝团活跃快照而非在麦名单,
+                    # 发弹幕/互动即上榜,字节匹配必然误报(实测定罪)。载体换
+                    # WebcastLinkMessage 结构化解析(见 _detect_monitored_linkmic_v2)
             if method == 'WebcastLinkMessage':
                 lm_now = time.time()
                 # 心跳消息（len<1000，40s 周期）只代表"连麦存活"，信息量固定不采样；
                 # 大消息=连麦成员变化事件（含用户对象），记 600 字节 hex 用于
                 # 定位用户 uid 的二进制形态（目标：直接搜被监控用户 uid 字节）
+                self._detect_monitored_linkmic_v2(payload)
                 if len(data) >= 1000:
                     key = f'_linkmsg_{len(data)}'
                     if lm_now - self._link_obs_last.get(key, 0) >= 10:
@@ -1485,6 +1487,61 @@ class WebDouyinLiveFetcher:
         if not uids:
             return False
         return any(u.encode() in data for u in uids)
+
+    def _detect_monitored_linkmic_v2(self, payload):
+        """连麦检测 v2(2026-10-04):WebcastLinkMessage 结构化解析。
+
+        载体语义(新 proto douyin_pb_new.bizIm.webcast.im_pb2.LinkMessage):
+        content oneof —— enter_content.user_id=上麦者 / leave_content.user_id=下麦者;
+        心跳(message_type=2,无 content)与开关连线的 create/close 不含用户,天然零误报。
+        旧载体 WebcastFansclubMessage 为粉丝团活跃快照(发弹幕即上榜),已停用。"""
+        try:
+            from douyin_pb_new.bizIm.webcast import im_pb2 as _new_im
+            m = _new_im.LinkMessage()
+            m.ParseFromString(bytes(payload))
+            oneof = m.WhichOneof('content')
+            if oneof not in ('enter_content', 'leave_content'):
+                return
+            cfg = get_config()
+            monitored = {}
+            for u in (cfg.get('users') or []):
+                m_uid = str(u.get('id') or '')
+                if m_uid.isdigit() and len(m_uid) >= 10:
+                    monitored[m_uid] = u.get('custom_name') or u.get('name') or m_uid
+            if not monitored:
+                return
+            content = getattr(m, oneof)
+            uid = str(content.user_id or '')
+            if uid not in monitored:
+                return
+            display = monitored[uid]
+            room_label = (getattr(self, 'anchor_name', None) or self.live_id)
+            # 排除被监控用户在自己房间(他开播时 common 消息不产生连麦,防御性保留)
+            if room_label and (room_label.startswith(display) or display.startswith(room_label)):
+                return
+            active = self._linkmic_active
+            if oneof == 'enter_content':
+                if (uid, display) in active:
+                    return
+                active.add((uid, display))
+                self._linkmic_miss.pop((uid, display), None)
+                self.log.info(f"[连麦v2] {display}({uid}) 上麦 {room_label}")
+                try:
+                    if is_watching_room(self.live_id, 'mic'):
+                        append_event('mic', display, room_label, '连麦中', True)
+                except Exception:
+                    pass
+                try:
+                    notify_monitored_mic(uid, self.live_id, room_label)
+                except Exception:
+                    pass
+            else:  # leave_content 下麦:移出 active,不推送
+                if (uid, display) in active:
+                    self.log.info(f"[连麦v2] {display}({uid}) 下麦 {room_label}")
+                active.discard((uid, display))
+                self._linkmic_miss.pop((uid, display), None)
+        except Exception as e:
+            self.log.debug(f"[连麦v2] 解析/检测异常: {e}")
 
     def _detect_monitored_linkmic(self, data, lm_now=None):
         """被监控用户在麦检测（载体：WebcastFansclubMessage 在麦名单快照）。
