@@ -467,7 +467,7 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
         for u in cfg['users']:
             display = u.get('custom_name') or u.get('name') or u.get('id') or '用户'
             base = {
-                'thing2': {'value': '【连麦检测】'[:20]},
+                'thing2': {'value': '检测到连麦啦！'[:20]},
                 'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
                 'thing10': {'value': '连麦中'[:20]},
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
