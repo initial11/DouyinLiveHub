@@ -519,14 +519,15 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         if not skip_streamer_filter:
             # 人脸检测等「被监控行为」类事件绕过主播订阅过滤：
             # 语义是陈泽出现在勾选的任意直播间，与连麦/弹幕/礼物同一收件人口径
-            if rec.get('only_home_streamers', False):
-                if streamer_key != MAIN_STREAMER_ID:
+            # 语义修正(2026-10-04):only_home_streamers 只管首页三账号内部分流,
+            # 传媒主播一律按用户订阅列表(subscribed_ids)推送,与该开关无关
+            if streamer_key in HOME_STREAMER_IDS:
+                if rec.get('only_home_streamers', False) and streamer_key != MAIN_STREAMER_ID:
                     continue
             else:
-                if streamer_key not in HOME_STREAMER_IDS:
-                    # 非首页主播必须被用户在传媒监控页订阅才推送（空列表 = 不推）
-                    if streamer_key not in [str(x) for x in (rec.get('subscribed_ids') or [])]:
-                        continue
+                # 非首页主播必须被用户在传媒监控页订阅才推送（空列表 = 不推）
+                if streamer_key not in [str(x) for x in (rec.get('subscribed_ids') or [])]:
+                    continue
         if _in_dnd(rec):
             continue
         # 通知额度用尽：跳过发送
