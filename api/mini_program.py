@@ -127,7 +127,7 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
             'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
         }
     # 人脸检测（4oYZ 模板）：任务名对齐连麦的【】格式，描述=目标＞命中直播间
-    title = '【人脸检测】' if etype == 'face' else TYPE_NAMES.get(etype, '提醒') + '提醒'
+    title = '【人脸检测】' if etype == 'face' else ('检测到连麦啦！' if etype == 'mic' else TYPE_NAMES.get(etype, '提醒') + '提醒')
     desc = ('陈泽＞' + (streamer_name or '主播')) if etype == 'face' else (streamer_name or '主播')
     return {
         'thing2': {'value': title[:20]},
