@@ -1555,6 +1555,15 @@ class WebDouyinLiveFetcher:
                 except Exception:
                     pass
             else:  # leave_content:延迟 120s 确认,期间回归不重推
+                # 标定观测(10-04):leave_source 语义未知,记录来源值与离开后
+                # 麦位列表状态,积累真实场景后可精确区分主动退出/RTC挂起,
+                # 届时用信令判定替代 120s 时间窗口
+                try:
+                    _lu = [str(u.user.id) for u in (content.linked_users or [])]
+                    _still = '列表仍含离开者(疑似假离开/RTC挂起)' if uid in _lu else '列表不含离开者(疑似真下麦)'
+                    self.log.info(f"[连麦v2观测] leave uid={uid} leave_source={content.leave_source} "                                   f"离开后linked_users({len(_lu)}人,{_still})={_lu[:5]}")
+                except Exception:
+                    pass
                 if (uid, display) in active:
                     self.log.info(f"[连麦v2] {display}({uid}) 离开(120s内回归不重推) {room_label}")
                     pending[(uid, display)] = now_ts
