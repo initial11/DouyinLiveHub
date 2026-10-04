@@ -1520,8 +1520,27 @@ class WebDouyinLiveFetcher:
             if room_label and (room_label.startswith(display) or display.startswith(room_label)):
                 return
             active = self._linkmic_active
+            pending = getattr(self, '_linkmic_pending_leave', None)
+            if pending is None:
+                pending = self._linkmic_pending_leave = {}
+            now_ts = time.time()
+            # 过期的 pending_leave = 真下麦(延迟确认:切界面/切后台会发假 leave,
+            # 120s 内 enter 回归视为同一场连麦不重推;10-04 用户实测场景)
+            for k, t0 in list(pending.items()):
+                if now_ts - t0 >= 120:
+                    pending.pop(k, None)
+                    active.discard(k)
+                    self._linkmic_miss.pop(k, None)
+
             if oneof == 'enter_content':
                 if (uid, display) in active:
+                    pending.pop((uid, display), None)
+                    return
+                if (uid, display) in pending:
+                    # 确认期内回归:同一场连麦,恢复 active 不重复推送
+                    pending.pop((uid, display), None)
+                    active.add((uid, display))
+                    self.log.info(f"[连麦v2] {display}({uid}) 短暂离开后回归 {room_label}")
                     return
                 active.add((uid, display))
                 self._linkmic_miss.pop((uid, display), None)
@@ -1535,11 +1554,13 @@ class WebDouyinLiveFetcher:
                     notify_monitored_mic(uid, self.live_id, room_label)
                 except Exception:
                     pass
-            else:  # leave_content 下麦:移出 active,不推送
+            else:  # leave_content:延迟 120s 确认,期间回归不重推
                 if (uid, display) in active:
-                    self.log.info(f"[连麦v2] {display}({uid}) 下麦 {room_label}")
-                active.discard((uid, display))
-                self._linkmic_miss.pop((uid, display), None)
+                    self.log.info(f"[连麦v2] {display}({uid}) 离开(120s内回归不重推) {room_label}")
+                    pending[(uid, display)] = now_ts
+                    self._linkmic_miss.pop((uid, display), None)
+                elif (uid, display) in pending:
+                    pending[(uid, display)] = now_ts
         except Exception as e:
             self.log.debug(f"[连麦v2] 解析/检测异常: {e}")
 
