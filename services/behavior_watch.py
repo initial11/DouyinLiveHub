@@ -535,7 +535,7 @@ def notify_monitored_mic(uid, live_id, room_name):
         sent = 0
         from concurrent.futures import ThreadPoolExecutor
         base = {
-            'thing2': {'value': '【连麦检测】'[:20]},
+            'thing2': {'value': '检测到连麦啦！'[:20]},
             'thing4': {'value': (display + '＞' + (room_name or live_id))[:20]},
             'thing10': {'value': '连麦中'[:20]},
             'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
