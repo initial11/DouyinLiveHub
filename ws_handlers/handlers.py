@@ -1420,8 +1420,8 @@ class WebDouyinLiveFetcher:
                 fc_now = time.time()
                 if fc_now - self._link_obs_last.get('_fansclub', 0) >= 300:
                     self._link_obs_last['_fansclub'] = fc_now
-                    # 样本过滤：只落含监控 uid 的快照（09-18 防无限增长）
-                    if self._sample_has_monitored_uid(data):
+                    # 样本落盘已停用(10-19):载体弃用+标定完成,观测日志保留
+                    if False and self._sample_has_monitored_uid(data):
                         try:
                             sdir = os.path.join(os.path.dirname(os.path.dirname(
                                 os.path.abspath(__file__))), 'data', 'linkmic_samples')
@@ -1495,6 +1495,13 @@ class WebDouyinLiveFetcher:
         content oneof —— enter_content.user_id=上麦者 / leave_content.user_id=下麦者;
         心跳(message_type=2,无 content)与开关连线的 create/close 不含用户,天然零误报。
         旧载体 WebcastFansclubMessage 为粉丝团活跃快照(发弹幕即上榜),已停用。"""
+        # 首页直播连麦闸(10-19):任一首页账号开播时停检连麦
+        try:
+            from services.behavior_watch import home_live_active
+            if home_live_active():
+                return
+        except Exception:
+            pass
         try:
             from douyin_pb_new.bizIm.webcast import im_pb2 as _new_im
             m = _new_im.LinkMessage()

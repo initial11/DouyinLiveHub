@@ -98,6 +98,35 @@ def remove_user(uid):
     return False
 
 
+# ---- 首页直播连麦闸(2026-10-19):任一首页账号开播时停检连麦 ----
+_HOME_LIVE_GATE = {'v': False, 'ts': 0.0}
+_HOME_LIVE_GATE_LOCK = threading.Lock()
+
+
+def home_live_active():
+    """首页三账号(9896719./woaihualai666/76084627741)任一直播中返回 True(10s TTL)。"""
+    now = time.time()
+    if now - _HOME_LIVE_GATE['ts'] < 10:
+        return _HOME_LIVE_GATE['v']
+    with _HOME_LIVE_GATE_LOCK:
+        if now - _HOME_LIVE_GATE['ts'] < 10:
+            return _HOME_LIVE_GATE['v']
+        try:
+            from config import HOME_COOKIE_LIVE_IDS
+            from services.data_service import DataService
+            ds = DataService()
+            v = False
+            for lid in HOME_COOKIE_LIVE_IDS:
+                if ds.get_current_live_session(lid) is not None:
+                    v = True
+                    break
+        except Exception:
+            v = _HOME_LIVE_GATE['v']
+        _HOME_LIVE_GATE['v'] = v
+        _HOME_LIVE_GATE['ts'] = now
+        return v
+
+
 def is_watching_room(live_id, etype=None):
     """房间是否被监控;etype 给定时再查房间级开关(chat/face/mic/gift,缺省开)。"""
     cfg = get_config()
