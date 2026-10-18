@@ -1511,6 +1511,11 @@ class WebDouyinLiveFetcher:
             if not monitored:
                 return
             content = getattr(m, oneof)
+            # scene 过滤(10-18 定罪):7=邀请/申请类信令(PK邀请/连麦申请,
+            # 被邀人未上麦,纯误报源);8=真正落麦。只认 8。
+            if oneof == 'enter_content' and m.scene != 8:
+                self.log.info(f"[连麦v2] 忽略 scene={m.scene} 的 enter(PK邀请/申请类) uid={content.user_id}")
+                return
             uid = str(content.user_id or '')
             if uid not in monitored:
                 return

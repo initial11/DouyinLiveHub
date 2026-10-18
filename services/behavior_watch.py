@@ -541,6 +541,13 @@ def notify_monitored_mic(uid, live_id, room_name):
             'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
         }
         _subs = get_watch_subscribers('mic')
+        # 收件人过滤(10-18):only_home_streamers=True 只推主账号(63871524957)
+        # 的连麦,与弹幕/礼物行为推送同口径(此前连麦路径漏了该过滤)
+        from api.mini_program import _load_store as _ls_mic
+        _store_mic = _ls_mic()
+        _subs = [o for o in _subs
+                 if not (_store_mic.get(o) or {}).get('only_home_streamers', False)
+                 or uid == '63871524957']
 
         def _send_one(openid):
             data = dict(base)
