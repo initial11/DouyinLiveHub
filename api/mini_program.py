@@ -590,12 +590,12 @@ def send_test_message(openid, page='pages/index/index'):
     now = datetime.now()
     data = {
         'thing2': {'value': '测试推送'[:20]},
-        'thing4': {'value': '请查看微信服务通知'[:20]},
-        'thing10': {'value': '手动测试'[:20]},
+        'thing4': {'value': '收到此消息说明推送正常'[:20]},
+        'thing10': {'value': '手动测试不消耗次数'[:20]},
         'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
     }
     return _send_subscribe_message(openid, template_id, page, data,
-                                   etype='task', streamer='观星台', source='test')
+                                   etype='task', streamer='推送测试', source='test')
 
 
 # ---------------------------------------------------------------------------
@@ -903,7 +903,7 @@ def _mp_sign_check(token, ts, sign, headers):
                     _NONCE_SEEN.pop(k, None)
         return None
     if os.path.exists(os.path.join(_DATA_DIR, 'sign_v2_only.flag')):
-        return '请更新小程序版本'
+        return '锟斤拷'
     if sign != _mp_sign_expected(token, ts):
         return '签名校验失败，请重新打开小程序'
     return None
@@ -978,7 +978,7 @@ def init_mini_program_api(data_service, room_manager):
             # 旧版客户端过渡通道：维持原有放行逻辑；strict 旗标出现后一律 401
             try:
                 if os.path.exists(os.path.join(_DATA_DIR, 'mp_auth_strict.flag')):
-                    return jsonify({'code': 401, 'msg': '请更新小程序版本'}), 401
+                    return jsonify({'code': 401, 'msg': '锟斤拷'}), 401
             except Exception:
                 pass
             return None

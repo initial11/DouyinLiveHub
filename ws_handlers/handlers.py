@@ -1457,8 +1457,8 @@ class WebDouyinLiveFetcher:
                                 self.log.info(f"[连麦观测] LinkMessage成员事件已存样本 {fname}")
                             except Exception as se:
                                 self.log.debug(f"[连麦观测] 样本落盘失败: {se}")
-                    # 被监控用户在麦检测（id_str 明文，2026-09-09 荷包蛋房间标定）
-                    self._detect_monitored_linkmic(data, lm_now)
+                    # 旧字节匹配检测已停用(2026-10-22):无 scene 过滤无闸,
+                    # 主播连线(scene=1)误报源头;连麦检测统一走 v2(_detect_monitored_linkmic_v2)
         except Exception as e:
             self.log.warning(f"[连麦观测] 异常: {e}")
 
