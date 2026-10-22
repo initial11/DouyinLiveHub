@@ -1345,6 +1345,16 @@ class WebDouyinLiveFetcher:
                         detected_at = min(_cands)
             except Exception:
                 pass
+            # 重开新鲜度守卫(10-23):detected_at 早于上一场下播 => 陈旧值(抄了上一场检测时刻),
+            # 作废改用当前时刻,避免新场次开播时间显示成上一场的时间
+            try:
+                if detected_at:
+                    _last_end = data_service.last_live_end_time(self.live_id)
+                    if _last_end and detected_at <= _last_end:
+                        self.log.info('detected_at 早于上一场下播,重开用当前时刻')
+                        detected_at = None
+            except Exception:
+                pass
             new_session = data_service.create_live_session(
                 self.live_id,
                 anchor_name=self.anchor_name,
@@ -1367,11 +1377,15 @@ class WebDouyinLiveFetcher:
                 # 会先发通知再连 WS，届时此处已有进行中场次走「继续现有场次」分支，
                 # 不会重复发。
                 try:
-                    from api.mini_program import notify_event
-                    anchor = self.anchor_name or self.live_id
-                    title = getattr(self._fetcher, 'last_room_title', None)
-                    notify_event('live', streamer_name=anchor, streamer_id=self.live_id, title=title)
-                    self.log.info(f"开播通知已触发（场次 {self.current_session_id}）")
+                    _ds_ws = self.monitored_room.manager.data_service
+                    if _ds_ws.recently_ended(self.live_id, 120):
+                        self.log.info(f"开播通知去重(距上次下播<2分钟,场次 {self.current_session_id})")
+                    else:
+                        from api.mini_program import notify_event
+                        anchor = self.anchor_name or self.live_id
+                        title = getattr(self._fetcher, 'last_room_title', None)
+                        notify_event('live', streamer_name=anchor, streamer_id=self.live_id, title=title)
+                        self.log.info(f"开播通知已触发（场次 {self.current_session_id}）")
                 except Exception as _e:
                     self.log.warning(f"开播通知发送失败: {_e}")
 

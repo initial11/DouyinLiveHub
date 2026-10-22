@@ -1262,6 +1262,30 @@ class DataService:
         finally:
             session.close()
 
+    def last_live_end_time(self, live_id: str):
+        """该房间最近一次已结束场次的 end_time(naive 中国时间)或 None。"""
+        session = self.get_session()
+        try:
+            from models.database import LiveSession
+            from sqlalchemy import and_
+            row = (session.query(LiveSession)
+                   .filter(and_(LiveSession.live_id == live_id,
+                                LiveSession.status == 'ended'))
+                   .order_by(LiveSession.end_time.desc()).first())
+            return row.end_time if row else None
+        finally:
+            session.close()
+
+    def recently_ended(self, live_id: str, seconds: int = 120) -> bool:
+        """距最近一次下播是否在 seconds 内(用于开播推送去重:闪断重开不重复通知)。"""
+        last_end = self.last_live_end_time(live_id)
+        if not last_end:
+            return False
+        try:
+            return 0 <= (get_china_now() - last_end).total_seconds() <= seconds
+        except Exception:
+            return False
+
     def update_session_follower_end(self, session_id: int, follower_count: int) -> bool:
         """记录下播时主播粉丝数。"""
         session = self.get_session()

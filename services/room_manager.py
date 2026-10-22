@@ -432,6 +432,14 @@ class MonitoredRoom:
         """订阅消息通知入口（开播/连麦/人脸/弹幕/礼物等事件）。任何异常都不影响监控。"""
         if notify_event is None:
             return
+        # 开播去重(10-23):距最近一次下播<120s 的重开视为同一场闪断,不重复推送
+        if etype == 'live':
+            try:
+                if self.manager.data_service.recently_ended(self.live_id, 120):
+                    logger.info(f'房间 {self.live_id} 距上次下播不足2分钟,跳过开播推送')
+                    return False
+            except Exception:
+                pass
         try:
             anchor_name = getattr(self, 'anchor_name', None)
             room = self.manager.data_service.get_live_room(self.live_id)
