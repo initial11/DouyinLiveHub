@@ -1369,6 +1369,12 @@ class WebDouyinLiveFetcher:
                 self.current_session_id = new_session.id
                 self.current_viewer_count = 0
                 self.max_viewer_count = 0
+                # 新场次创建=上一场连麦必然已结束,清滞留状态(10-24 兜底)
+                if getattr(self, '_linkmic_active', None):
+                    self.log.info('新场次创建,清理上一场连麦滞留状态')
+                    self._linkmic_active = set()
+                    self._linkmic_miss = {}
+                    self._linkmic_seen_ts = {}
                 self.log.info(f"创建新直播场次: session_id={self.current_session_id}")
 
                 # 开播通知：走「启动即连 WS」路径（容器重启后恢复监控、面板手动启动等）
@@ -1558,17 +1564,32 @@ class WebDouyinLiveFetcher:
                     active.discard(k)
                     self._linkmic_miss.pop(k, None)
 
+            # 保活+过期清理(10-24 修复):13:27 陈泽-@黑白 漏检根因=更早一次
+            # enter 入 active 后 leave 信令缺失,此后所有 enter 被静默去重。
+            # enter 会周期重发(13:27/13:46 实测相隔19分钟),据其刷新时间戳保活;
+            # 连麦真结束后 60 分钟无 enter => 判为滞留过期,下次 enter 重新推送
+            _seen = getattr(self, '_linkmic_seen_ts', None)
+            if _seen is None:
+                _seen = self._linkmic_seen_ts = {}
+            for k in list(active):
+                if now_ts - _seen.get(k, 0) > 3600:
+                    active.discard(k)
+                    _seen.pop(k, None)
+                    self._linkmic_miss.pop(k, None)
             if oneof == 'enter_content':
                 if (uid, display) in active:
+                    _seen[(uid, display)] = now_ts
                     pending.pop((uid, display), None)
                     return
                 if (uid, display) in pending:
                     # 确认期内回归:同一场连麦,恢复 active 不重复推送
                     pending.pop((uid, display), None)
                     active.add((uid, display))
+                    _seen[(uid, display)] = now_ts
                     self.log.info(f"[连麦v2] {display}({uid}) 短暂离开后回归 {room_label}")
                     return
                 active.add((uid, display))
+                _seen[(uid, display)] = now_ts
                 self._linkmic_miss.pop((uid, display), None)
                 self.log.info(f"[连麦v2] {display}({uid}) 上麦 {room_label}")
                 try:
@@ -1597,7 +1618,7 @@ class WebDouyinLiveFetcher:
                 elif (uid, display) in pending:
                     pending[(uid, display)] = now_ts
         except Exception as e:
-            self.log.debug(f"[连麦v2] 解析/检测异常: {e}")
+            self.log.warning(f"[连麦v2] 解析/检测异常: {e}")
 
     def _detect_monitored_linkmic(self, data, lm_now=None):
         """被监控用户在麦检测（载体：WebcastFansclubMessage 在麦名单快照）。
