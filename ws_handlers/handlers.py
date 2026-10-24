@@ -1517,7 +1517,8 @@ class WebDouyinLiveFetcher:
         旧载体 WebcastFansclubMessage 为粉丝团活跃快照(发弹幕即上榜),已停用。"""
         # 首页直播连麦闸(10-19):任一首页账号开播时停检连麦
         try:
-            from services.behavior_watch import home_live_active
+            from services.behavior_watch import (home_live_active, get_config,
+                append_event, notify_monitored_mic, is_watching_room)
             if home_live_active():
                 return
         except Exception:
