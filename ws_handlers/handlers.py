@@ -133,6 +133,9 @@ class WebDouyinLiveFetcher:
         self._unknown_obs_last = {}
         # 连麦在麦检测：被监控用户 uid 活跃集 + PK 状态时间戳
         self._linkmic_active = set()
+        self._linkmic_miss = {}
+        self._linkmic_pending_leave = {}
+        self._linkmic_seen_ts = {}
         self._pk_seen_at = 0.0
 
         # Cookie 被动测活信号（内存时间戳，不入库）
