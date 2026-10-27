@@ -218,7 +218,7 @@ def _nearest_detected(detected_list, start_time):
 
 # 微信接口连接复用：省去每条消息的 TCP+TLS 握手；连接池按并发数扩容
 _WX_SESSION = requests.Session()
-_WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=64))
+_WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=128))
 
 
 def _send_subscribe_message(openid, template_id, page, data,
@@ -531,12 +531,12 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
         tasks.append((openid, key, data))
     if not tasks:
         return 0
-    # 并行发送（64 路，配合连接池 pool_maxsize=64；微信侧无每秒硬限制，-1 自动重试兜底）
+    # 并行发送（128 路，配合连接池 pool_maxsize=128；微信侧无每秒硬限制，-1 自动重试兜底）
     # 额度批量落账避免每条一次磁盘读写
     from concurrent.futures import ThreadPoolExecutor
     sent = 0
     successes = []
-    with ThreadPoolExecutor(max_workers=64) as pool:
+    with ThreadPoolExecutor(max_workers=128) as pool:
         futures = {pool.submit(
             _send_subscribe_message, oid, template_id, page, dt,
             etype=etype, streamer=streamer_name, source='event',

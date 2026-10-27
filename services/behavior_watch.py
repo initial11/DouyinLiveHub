@@ -375,7 +375,7 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
                 return 0
 
         if _subs:
-            with ThreadPoolExecutor(max_workers=min(64, len(_subs))) as ex:
+            with ThreadPoolExecutor(max_workers=min(128, len(_subs))) as ex:
                 for r in ex.map(_send_one, _subs):
                     sent += r
         if sent:
@@ -590,7 +590,7 @@ def notify_monitored_mic(uid, live_id, room_name):
                 return 0
 
         if _subs:
-            with ThreadPoolExecutor(max_workers=min(64, len(_subs))) as ex:
+            with ThreadPoolExecutor(max_workers=min(128, len(_subs))) as ex:
                 for r in ex.map(_send_one, _subs):
                     sent += r
         if sent:
