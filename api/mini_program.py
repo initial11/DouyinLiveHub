@@ -253,27 +253,16 @@ def _send_subscribe_message(openid, template_id, page, data,
             # 43101 = 用户拒绝/微信侧订阅额度已用尽：微信不再接受该模板的推送，
             # 本地剩余额度数字与真实状态已不一致——清零，让小程序首页显示 0 并引导重新授权
             try:
-                with _STORE_LOCK:
-                    store = _load_store()
-                    rec = store.get(openid)
-                    if rec is not None and int(rec.get('credit_count') or 0) > 0:
-                        rec['credit_count'] = 0
-                        rec['updated_at'] = int(time.time())
-                        _save_store(store)
-                        logger.info(f'openid={openid} 收到 43101，本地通知额度已清零以对齐微信侧')
+                if mp_mysql_store.user_credit_get(openid) > 0:
+                    mp_mysql_store.user_credit_set(openid, 0)
+                    logger.info(f'openid={openid} 收到 43101，本地通知额度已清零以对齐微信侧')
             except Exception as e:
                 logger.warning(f'43101 额度清零失败 openid={openid}: {e}')
     elif source != 'test' and update_credit:
         # 实际发送成功才扣减通知额度（每次 -1，最低 0）；手动测试推送不扣。
         # notify_event 走并行批量路径(update_credit=False)，由调用方一次落账
         try:
-            with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid)
-                if rec is not None:
-                    rec['credit_count'] = max(0, int(rec.get('credit_count') or 0) - 1)
-                    rec['updated_at'] = int(time.time())
-                    _save_store(store)
+            mp_mysql_store.user_credit_decrement(openid, 1, 0)
         except Exception as e:
             logger.warning(f'通知额度扣减失败 openid={openid}: {e}')
     try:
@@ -405,10 +394,7 @@ def authorize_subscription(openid, platform_result):
 
 
 def get_credit_count(openid):
-    with _STORE_LOCK:
-        store = _load_store()
-    rec = store.get(openid) or {}
-    return int(rec.get('credit_count') or 0)
+    return mp_mysql_store.user_credit_get(openid)
 
 
 def notify_count(openid=None):
@@ -567,18 +553,12 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
                 successes.append((oid, key))
     if successes:
         try:
-            with _STORE_LOCK:
-                store = _load_store()
-                for oid, key in successes:
-                    rec = store.get(oid)
-                    if rec is not None:
-                        rec['credit_count'] = max(0, int(rec.get('credit_count') or 0) - 1)
-                        rec['updated_at'] = int(time.time())
-                    with _LAST_SENT_LOCK:
-                        _LAST_SENT[key] = time.time()
-                _save_store(store)
+            mp_mysql_store.users_credits_decrement_many([oid for oid, _ in successes], 1, 0)
         except Exception as e:
             logger.warning(f'推送额度批量落账失败: {e}')
+        with _LAST_SENT_LOCK:
+            for oid, key in successes:
+                _LAST_SENT[key] = time.time()
     return sent
 
 

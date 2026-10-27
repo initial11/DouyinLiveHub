@@ -46,61 +46,27 @@ def append_push_log(openid, etype, template_id, page, success, errcode=None, err
         'errcode': errcode,
         'errmsg': errmsg,
     }
-    with _LOCK:
-        logs = _load()
-        logs.append(entry)
-        if len(logs) > PUSH_LOG_MAX:
-            logs = logs[-PUSH_LOG_MAX:]
-        _save(logs)
+    mp_mysql_store.push_log_append(entry, PUSH_LOG_MAX)
     return entry
 
 
 def list_push_logs(limit=100, openid=None, etype=None, success=None):
-    """按条件查询推送日志，新在前。"""
-    with _LOCK:
-        logs = list(_load())
-    logs.reverse()
-    if openid:
-        logs = [x for x in logs if x.get('openid') == openid]
-    if etype:
-        logs = [x for x in logs if x.get('etype') == etype]
-    if success is not None:
-        logs = [x for x in logs if bool(x.get('success')) == bool(success)]
-    return logs[:max(1, min(int(limit or 100), 1000))]
+    """按条件查询推送日志,新在前(单查询,不再全表重写)。"""
+    return mp_mysql_store.push_logs_list(
+        limit=max(1, min(int(limit or 100), 1000)),
+        openid=openid or None, etype=etype or None, success=success)
 
 
 def clear_push_logs(etype=None):
-    """清空推送日志；etype 非空时仅删除该类型。返回删除条数。"""
-    with _LOCK:
-        logs = _load()
-        if etype:
-            kept = [x for x in logs if x.get('etype') != etype]
-            removed = len(logs) - len(kept)
-            if removed:
-                _save(kept)
-            return removed
-        removed = len(logs)
-        if removed:
-            _save([])
-        return removed
+    """清空推送日志;etype 非空时仅删除该类型。返回删除条数。"""
+    return mp_mysql_store.push_logs_clear(etype=etype or None)
 
 
 def remove_push_log(ts):
     """按 ts 删除单条推送日志。返回 1 删除 / 0 未找到。"""
-    with _LOCK:
-        logs = _load()
-        kept = [x for x in logs if x.get('ts') != ts]
-        if len(kept) != len(logs):
-            _save(kept)
-            return 1
-        return 0
+    return mp_mysql_store.push_logs_remove_ts(ts)
 
 
 def push_log_stats():
-    """汇总：总数 / 成功数 / 失败数 / 最近一条时间。"""
-    with _LOCK:
-        logs = _load()
-    total = len(logs)
-    ok_count = sum(1 for x in logs if x.get('success'))
-    last_ts = logs[-1]['ts'] if logs else 0
-    return {'total': total, 'success': ok_count, 'fail': total - ok_count, 'last_ts': last_ts}
+    """汇总:总数 / 成功数 / 失败数 / 最近一条时间(单查询)。"""
+    return mp_mysql_store.push_logs_stats()

@@ -17,7 +17,7 @@ tool_unlocked 两次事故的根治）。
 """
 import time
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func as sa_func
 from sqlalchemy.orm import Session
 
 import config
@@ -112,6 +112,108 @@ def users_save(store):
             s.query(MpUser).filter(MpUser.openid == openid).delete()
         s.commit()
 
+
+
+
+# ---- 推送日志单行操作(O(1),替代整表重建) ----
+def push_log_append(entry, max_keep=None):
+    """插入一条;按主键 id 尾部保留 max_keep 条(常态删0行,PK索引)。"""
+    entry = dict(entry or {})
+    with Session(_engine()) as s:
+        s.add(MpPushLog(
+            ts=int(entry.get('ts') or 0),
+            etype=str(entry.get('etype') or '')[:20],
+            openid=str(entry.get('openid') or '')[:64],
+            success=bool(entry.get('success')),
+            payload=entry,
+        ))
+        s.commit()
+        if max_keep:
+            mx = s.query(sa_func.max(MpPushLog.id)).scalar()
+            if mx and mx > max_keep:
+                s.query(MpPushLog).filter(MpPushLog.id <= mx - max_keep).delete()
+                s.commit()
+
+
+def push_logs_list(limit=100, openid=None, etype=None, success=None):
+    """SQL 过滤 + id 倒序 limit,新在前。"""
+    with Session(_engine()) as s:
+        q = s.query(MpPushLog)
+        if openid:
+            q = q.filter(MpPushLog.openid == openid)
+        if etype:
+            q = q.filter(MpPushLog.etype == etype)
+        if success is not None:
+            q = q.filter(MpPushLog.success == bool(success))
+        rows = q.order_by(MpPushLog.id.desc()).limit(int(limit)).all()
+        return [dict(r.payload or {}) for r in rows]
+
+
+def push_logs_clear(etype=None):
+    with Session(_engine()) as s:
+        q = s.query(MpPushLog)
+        if etype:
+            n = q.filter(MpPushLog.etype == etype).delete()
+        else:
+            n = q.delete()
+        s.commit()
+        return n
+
+
+def push_logs_remove_ts(ts):
+    with Session(_engine()) as s:
+        n = s.query(MpPushLog).filter(MpPushLog.ts == int(ts)).delete()
+        s.commit()
+        return 1 if n else 0
+
+
+def push_logs_stats():
+    with Session(_engine()) as s:
+        total = s.query(sa_func.count(MpPushLog.id)).scalar() or 0
+        ok = s.query(sa_func.count(MpPushLog.id)).filter(MpPushLog.success.is_(True)).scalar() or 0
+        last = s.query(sa_func.max(MpPushLog.ts)).scalar() or 0
+    return {'total': total, 'success': ok, 'fail': total - ok, 'last_ts': last}
+
+
+# ---- 用户额度单行原子操作(O(1),替代全表读写) ----
+def user_credit_get(openid):
+    with Session(_engine()) as s:
+        r = s.query(MpUser.credit_count).filter(MpUser.openid == str(openid)).first()
+        return int(r[0]) if r and r[0] is not None else 0
+
+
+def user_credit_decrement(openid, n=1, min_val=0):
+    """原子 UPDATE:credit=GREATEST(credit-n,min)。返回受影响行数。"""
+    ts = int(time.time())
+    with Session(_engine()) as s:
+        newv = sa_func.greatest(sa_func.coalesce(MpUser.credit_count, 0) - int(n), int(min_val))
+        r = s.query(MpUser).filter(MpUser.openid == str(openid)).update(
+            {MpUser.credit_count: newv, MpUser.updated_at: ts}, synchronize_session=False)
+        s.commit()
+        return r
+
+
+def user_credit_set(openid, val):
+    ts = int(time.time())
+    with Session(_engine()) as s:
+        r = s.query(MpUser).filter(MpUser.openid == str(openid)).update(
+            {MpUser.credit_count: int(val), MpUser.updated_at: ts}, synchronize_session=False)
+        s.commit()
+        return r
+
+
+def users_credits_decrement_many(openids, n=1, min_val=0):
+    """批量原子扣减(单会话多语句),返回处理数。"""
+    oid_list = [str(o) for o in openids if o]
+    if not oid_list:
+        return 0
+    ts = int(time.time())
+    with Session(_engine()) as s:
+        newv = sa_func.greatest(sa_func.coalesce(MpUser.credit_count, 0) - int(n), int(min_val))
+        r = s.query(MpUser).filter(MpUser.openid.in_(oid_list)).update(
+            {MpUser.credit_count: newv, MpUser.updated_at: ts}, synchronize_session=False)
+        s.commit()
+        return r
 
 # ---- KV 配置（feature_flags / behavior_watch 配置，整块读写）----
 
