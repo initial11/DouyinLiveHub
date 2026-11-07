@@ -291,7 +291,8 @@ def start_face_monitor(logger, data_service):
                                 os.makedirs(FACE_HITS_DIR, exist_ok=True)
                                 safe_lid = ''.join(ch for ch in str(lid) if ch.isalnum())[:20]
                                 img_name = 'face_%d_%s_%s.jpg' % (int(now), safe_lid, _uuid.uuid4().hex[:8])
-                                os.replace(frame_path, os.path.join(FACE_HITS_DIR, img_name))
+                                import shutil
+                                shutil.move(frame_path, os.path.join(FACE_HITS_DIR, img_name))
                                 _prune_face_hits()
                             except Exception as e:
                                 _log('warning', f'截图保存失败: {e}')
