@@ -1538,6 +1538,20 @@ def init_mini_program_api(data_service, room_manager):
                     db2.close()
             except Exception:
                 pass
+            # 发送者按账号对应主播:名单名→uid→自家房间号→房间表实时头像(主播改名只改名单,头像不断)
+            UID_HOME_ROOM = {"63871524957": "9896719.", "1183503735327748": "woaihualai666",
+                             "3116463066710620": "76084627741"}
+            name2uid = {}
+            try:
+                from services.behavior_watch import get_config
+                for u in ((get_config() or {}).get("users") or []):
+                    uid = str(u.get("id") or "")
+                    if uid:
+                        for nm in (u.get("custom_name"), u.get("name")):
+                            if nm:
+                                name2uid[str(nm)] = uid
+            except Exception:
+                pass
             import datetime as _dt
             items = []
             for e in events:
@@ -1553,7 +1567,8 @@ def init_mini_program_api(data_service, room_manager):
                     'kind': e.get('kind') or '',
                     'score': e.get('score'),
                     'image': e.get('image') or '',
-                    'user_avatar': icon_map.get(e.get('user') or '', '')
+                    'user_avatar': icon_map.get(UID_HOME_ROOM.get(name2uid.get(e.get('user') or '', ''), ''), '')
+                        or icon_map.get(e.get('user') or '', '')
                         or icon_map.get(_base(e.get('user') or ''), ''),
                     'room_icon': icon_map.get(e.get('room') or '', '')
                         or icon_map.get(_base(e.get('room') or ''), ''),
