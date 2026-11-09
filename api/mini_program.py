@@ -1503,6 +1503,67 @@ def init_mini_program_api(data_service, room_manager):
             limit = request.args.get('limit', 50)
             from services.behavior_watch import list_events
             events = list_events(etype, limit)
+            # 头像映射(11-10):房间图标=live_rooms.avatar_url(anchor_name/live_id双键);
+            # 发送者头像=贡献表最新avatar(uid精确+昵称兜底),http转https。
+            # 人脸tab目标固定陈泽→事件user=陈泽按uid命中其贡献表头像
+            def _https(u):
+                u = (u or '').strip()
+                if u.startswith('http://'):
+                    u = 'https://' + u[7:]
+                return u
+
+            def _base(nm):
+                # 基础名:按 -/（/( 截断的前缀,吸收'陈泽-'vs'陈泽'、'黑白-（饱门）'等变体
+                nm = (nm or '').strip()
+                for sep in ('-', '\uff08', '('):
+                    i = nm.find(sep)
+                    if i > 1:
+                        return nm[:i].strip()
+                return nm
+            icon_map, av_by_id, av_by_name = {}, {}, {}
+            try:
+                db2 = data_service.get_session()
+                try:
+                    for r in db2.query(LiveRoom).all():
+                        u = _https(getattr(r, 'avatar_url', None))
+                        if not u:
+                            continue
+                        if getattr(r, 'anchor_name', None):
+                            icon_map[r.anchor_name] = u
+                            icon_map.setdefault(_base(r.anchor_name), u)
+                        icon_map[str(r.live_id)] = u
+                    rows = (db2.query(UserContribution.user_id, UserContribution.user_name,
+                                      UserContribution.user_avatar)
+                            .filter(UserContribution.user_avatar.isnot(None))
+                            .order_by(UserContribution.updated_at.desc()).limit(2000).all())
+                    for uid, un, av in rows:
+                        a = _https(av)
+                        if not a:
+                            continue
+                        if uid and str(uid) not in av_by_id:
+                            av_by_id[str(uid)] = a
+                        if un:
+                            un = str(un)
+                            if un not in av_by_name:
+                                av_by_name[un] = a
+                            av_by_name.setdefault(_base(un), a)
+                finally:
+                    db2.close()
+            except Exception:
+                pass
+            name2uid = {}
+            try:
+                from services.behavior_watch import get_config
+                cfg = get_config()
+                for u in (cfg.get('users') or []):
+                    uid = str(u.get('id') or '')
+                    if not uid:
+                        continue
+                    for nm in (u.get('custom_name'), u.get('name')):
+                        if nm:
+                            name2uid[str(nm)] = uid
+            except Exception:
+                pass
             import datetime as _dt
             items = []
             for e in events:
@@ -1518,6 +1579,13 @@ def init_mini_program_api(data_service, room_manager):
                     'kind': e.get('kind') or '',
                     'score': e.get('score'),
                     'image': e.get('image') or '',
+                    'user_avatar': av_by_id.get(name2uid.get(e.get('user') or '', ''), '')
+                        or av_by_name.get(e.get('user') or '', '')
+                        or av_by_name.get(_base(e.get('user') or ''), '')
+                        or icon_map.get(e.get('user') or '', '')
+                        or icon_map.get(_base(e.get('user') or ''), ''),
+                    'room_icon': icon_map.get(e.get('room') or '', '')
+                        or icon_map.get(_base(e.get('room') or ''), ''),
                 })
             return ok({'list': items, 'total': len(items)})
         except Exception as ex:
