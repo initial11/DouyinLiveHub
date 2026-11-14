@@ -61,7 +61,7 @@ TYPE_NAMES = {
 }
 
 # 每个用户可累计的通知次数（额度）上限。每次「增加次数」授权成功 +1，最多到 MAX_CREDITS。
-MAX_CREDITS = 200
+MAX_CREDITS = 9999
 
 # 「首页主播」固定名单（live_id/抖音号）。
 # 用户开启 only_home_streamers（仅推送首页主播）时，只推送这些账号的事件。
@@ -127,7 +127,7 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
             'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
         }
     # 人脸检测（4oYZ 模板）：任务名对齐连麦的【】格式，描述=目标＞命中直播间
-    title = '【人脸检测】' if etype == 'face' else ('检测到连麦啦！' if etype == 'mic' else TYPE_NAMES.get(etype, '提醒') + '提醒')
+    title = '【人脸匹配】陈泽出现' if etype == 'face' else ('检测到连麦啦！' if etype == 'mic' else TYPE_NAMES.get(etype, '提醒') + '提醒')
     desc = ('陈泽＞' + (streamer_name or '主播')) if etype == 'face' else (streamer_name or '主播')
     return {
         'thing2': {'value': title[:20]},
