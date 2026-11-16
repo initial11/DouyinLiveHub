@@ -462,13 +462,26 @@ def _in_dnd(rec):
         return False
 
 
+def page_for_etype(etype):
+    """推送跳转页按类型落 history 对应 tab(11-17):live→0 mic→1 chat→2 gift→3 face→4。"""
+    return {
+        'live': 'pages/history/history?type=0',
+        'mic': 'pages/history/history?type=1',
+        'chat': 'pages/history/history?type=2',
+        'gift': 'pages/history/history?type=3',
+        'face': 'pages/history/history?type=4',
+    }.get(etype, 'pages/index/index')
+
+
 def notify_event(etype, streamer_name='', streamer_id='', detail='',
-                 page='pages/index/index', throttle_seconds=300, title=None,
+                 page=None, throttle_seconds=300, title=None,
                  event_time=None, skip_streamer_filter=False):
     """主播发生指定类型事件时，向已订阅该类型的用户发送订阅消息。返回发送条数。
 
     event_time：事件真实发生时刻（datetime），开播推送传入「检测命中」时刻，
     使微信通知里的开播时间与小程序记录口径一致；缺省为调用时刻。"""
+    if not page:
+        page = page_for_etype(etype)
     if etype not in TEMPLATE_IDS:
         return 0
     # 全局功能总闸：后台禁用该类型时直接跳过

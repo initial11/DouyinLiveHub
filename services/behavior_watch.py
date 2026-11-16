@@ -339,7 +339,8 @@ def maybe_notify(etype, nickname, user_id, live_id, room_name, detail=''):
         if not push_allowed or not template_id:
             return False
 
-        page = 'pages/index/index'
+        from api.mini_program import page_for_etype
+        page = page_for_etype(etype)
         sent = 0
         from concurrent.futures import ThreadPoolExecutor
         _subs = get_watch_subscribers(etype)
@@ -509,7 +510,7 @@ def notify_mic_event(live_id, room_name, partner_room_id=''):
             remain = max(0, get_credit_count(openid) - 1)
             data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
             try:
-                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
+                return 1 if _send_subscribe_message(openid, template_id, 'pages/history/history?type=1', data,
                                                etype='mic', streamer=display, source='behavior') else 0
             except Exception as e:
                 logger.warning(f'连麦推送失败 openid={openid}: {e}')
@@ -583,7 +584,7 @@ def notify_monitored_mic(uid, live_id, room_name):
             remain = max(0, get_credit_count(openid) - 1)
             data['thing10'] = {'value': f'剩余通知次数：{remain}次'[:20]}
             try:
-                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', data,
+                return 1 if _send_subscribe_message(openid, template_id, 'pages/history/history?type=1', data,
                                            etype='mic', streamer=display, source='behavior') else 0
             except Exception as e:
                 logger.warning(f'连麦推送失败 openid={openid}: {e}')
