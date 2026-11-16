@@ -229,16 +229,13 @@ def flush_session_gifts(live_id, session_id, anchor_name=''):
                 value = int(r.total_value or 0) or int((r.gift_price or 0) * (r.gift_count or 0))
                 total += value
                 lines.append('{} 【{}×{}】累计{}钻'.format(t, (r.gift_name or '礼物'), int(r.gift_count or 0), value))
+            if len(rows) <= 1:
+                # 单条礼物:实时命中时已记录过,flush 不再重复(11-17)
+                _SESSION_GIFT_NAMES.pop((skey[0], uid), None)
+                continue
+            lines.append('合计 【共{}笔】累计{}钻'.format(len(rows), total))
             name = _SESSION_GIFT_NAMES.get((skey[0], uid)) or uid
-            if len(rows) == 1:
-                # 单条礼物:不生成报告,按普通检测卡记录(11-17)
-                r = rows[0]
-                value = int(r.total_value or 0) or int((r.gift_price or 0) * (r.gift_count or 0))
-                append_event('gift', name, anchor_name or str(live_id),
-                             '【{}×{}】累计{}钻'.format(r.gift_name or '礼物', int(r.gift_count or 0), value), False)
-            else:
-                lines.append('合计 【共{}笔】累计{}钻'.format(len(rows), total))
-                append_event('gift', name, anchor_name or str(live_id), '\n'.join(lines), False, kind='report')
+            append_event('gift', name, anchor_name or str(live_id), '\n'.join(lines), False, kind='report')
             written += 1
             _SESSION_GIFT_NAMES.pop((skey[0], uid), None)
         return written
@@ -289,13 +286,13 @@ def flush_session_chats(live_id, session_id, anchor_name=''):
         logs = logs_all.get(uid) or []
         if not logs:
             continue
+        if len(logs) <= 1:
+            # 单条弹幕:实时命中时已记录过,flush 不再重复(11-17)
+            _SESSION_CHAT_NAMES.pop((skey[0], uid), None)
+            continue
         name = _SESSION_CHAT_NAMES.get((skey[0], uid)) or uid
-        if len(logs) == 1:
-            # 单条弹幕:不生成报告,按普通检测卡记录(11-17)
-            append_event('chat', name, anchor_name or str(live_id), logs[0][1], False)
-        else:
-            body = '\n'.join('%s %s' % (t, c) for t, c in logs)
-            append_event('chat', name, anchor_name or str(live_id), body, False, kind='report')
+        body = '\n'.join('%s %s' % (t, c) for t, c in logs)
+        append_event('chat', name, anchor_name or str(live_id), body, False, kind='report')
         written += 1
         _SESSION_CHAT_NAMES.pop((skey[0], uid), None)
     return written
