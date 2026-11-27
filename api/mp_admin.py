@@ -344,6 +344,22 @@ def init_mp_admin_api(data_service=None):
             return fail(1, str(e))
         return ok({'openid': openid, 'enabled': enabled})
 
+    @bp.route('/ad-unlock-switch', methods=['GET'])
+    def get_ad_unlock_switch():
+        """贡献榜解锁总开关状态：开=锁死(需看广告解锁)/关=过渡期(全部免广告放行)。"""
+        from api.mini_program import ad_unlock_enabled
+        return ok({'enabled': ad_unlock_enabled()})
+
+    @bp.route('/ad-unlock-switch', methods=['POST'])
+    def set_ad_unlock_switch():
+        """切换解锁总开关（过渡期=提审版本免广告放行；审核通过后锁死恢复看广告解锁）。"""
+        from api.mini_program import set_ad_unlock_enabled
+        body = request.get_json(silent=True) or {}
+        enabled = body.get('enabled')
+        if not isinstance(enabled, bool):
+            return fail(1, '缺少 enabled 布尔值')
+        return ok({'enabled': set_ad_unlock_enabled(enabled)})
+
     @bp.route('/custom-notify', methods=['POST'])
     def custom_notify_send():
         """后台自定义通知：用工作任务模板向指定用户或全部推送用户发送自定义通知。"""

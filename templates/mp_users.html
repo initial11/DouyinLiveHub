@@ -222,6 +222,16 @@
                     </div>
                     <div class="card-body" style="border-bottom:1px solid var(--line-2);">
                         <div class="flex flex-wrap gap-2" style="align-items:center;">
+                            <span class="fs-13 bold">解锁总开关</span>
+                            <span v-if="adUnlockSwitch" class="fs-13 bold text-ok">锁死中（需看广告解锁）</span>
+                            <span v-else class="fs-13 bold text-warn">过渡期（全部免广告放行）</span>
+                            <button v-if="!adUnlockSwitch" class="btn btn-danger btn-sm" @click="toggleAdUnlockSwitch">锁死（审核通过后）</button>
+                            <button v-else class="btn btn-ok btn-sm" @click="toggleAdUnlockSwitch">切回过渡期</button>
+                            <span class="text-faint fs-12">过渡期=所有用户免广告无需解锁，供提审版本过渡；审核通过后点「锁死」恢复按场次看广告解锁</span>
+                        </div>
+                    </div>
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <div class="flex flex-wrap gap-2" style="align-items:center;">
                             <input class="input inline-edit-input" style="width:340px;" v-model="adFree.input"
                                    placeholder="粘贴用户 openid 或小程序通知ID（ut_ 开头）">
                             <button class="btn btn-primary btn-sm" :disabled="adFree.saving || !adFree.input.trim()"
@@ -704,6 +714,7 @@
             users: [],
             userFilter: '',
             adFree: { list: [], input: '', saving: false, error: '' },
+            adUnlockSwitch: false,
             logs: [],
             logFilter: { openid: '', etype: '', success: 'all' },
             showModal: false,
@@ -805,9 +816,27 @@
             },
             async loadAdFree() {
                 try {
-                    const d = await this.api('/api/mp-admin/ad-free-users');
+                    const [d, s] = await Promise.all([
+                        this.api('/api/mp-admin/ad-free-users'),
+                        this.api('/api/mp-admin/ad-unlock-switch')
+                    ]);
                     this.adFree.list = d.list || [];
+                    this.adUnlockSwitch = !!s.enabled;
                     this.adFree.error = '';
+                } catch (e) { this.adFree.error = e.message; }
+            },
+            async toggleAdUnlockSwitch() {
+                const target = !this.adUnlockSwitch;
+                if (target && !confirm('锁死后所有用户观看指定主播贡献榜需看广告解锁（永久免广告用户除外），确认锁死？')) return;
+                if (!target && !confirm('切回过渡期后所有用户免广告无需解锁，确认？')) return;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/ad-unlock-switch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: target })
+                    });
+                    this.adUnlockSwitch = !!d.enabled;
                 } catch (e) { this.adFree.error = e.message; }
             },
             async grantAdFree() {

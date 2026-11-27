@@ -118,12 +118,22 @@ AD_UNLOCK_ROOMS = {'9896719.', 'woaihualai666'}  # 陈泽- / 陈泽陈泽
 
 
 def ad_unlock_enabled():
-    """应急总开关：mp_kv feature_flags 的 ad_unlock_contrib（缺省开）。"""
+    """解锁总开关（过渡/锁死双态）：mp_kv feature_flags 的 ad_unlock_contrib（缺省开=锁死态）。
+    关=过渡期，所有用户免广告无需解锁（供提审版本过渡）；开=按场次看广告解锁。"""
     try:
         with _FLAGS_LOCK:
             return bool(_load_flags().get('ad_unlock_contrib', True))
     except Exception:
         return True
+
+
+def set_ad_unlock_enabled(enabled):
+    """写解锁总开关（保留 feature_flags 内其他键）。"""
+    with _FLAGS_LOCK:
+        flags = _load_flags()
+        flags['ad_unlock_contrib'] = bool(enabled)
+        mp_mysql_store.flags_save(flags)
+    return bool(enabled)
 
 
 def contrib_ad_locked(openid, live_id, session_id):
