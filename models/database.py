@@ -298,3 +298,33 @@ class MpPushLog(Base):
     openid = Column(String(64), index=True, comment='目标用户')
     success = Column(Boolean, default=False, comment='发送是否成功')
     payload = Column(SQLAlchemyJSON, comment='原始日志全字段(template_id/page/streamer/detail/work_*)')
+
+
+class MpAdSessionUnlock(Base):
+    """贡献榜广告解锁标记（观看激励视频按直播场次解锁，2026-11-28）"""
+    __tablename__ = 'mp_ad_session_unlocks'
+    __table_args__ = (
+        UniqueConstraint('user_id', 'live_session_id', name='uq_user_session'),
+        {'mysql_charset': 'utf8mb4'},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    user_id = Column(String(64), nullable=False, comment='用户openid')
+    live_session_id = Column(BigInteger, nullable=False, index=True, comment='直播场次ID(live_sessions.id)')
+    is_unlock = Column(Boolean, default=False, comment='是否已解锁(isUnLock)')
+    unlock_time = Column(DateTime, nullable=True, comment='解锁时间(unlockTime)')
+
+
+class MpAdFreeUser(Base):
+    """永久免广告用户（后台配置，判定优先级最高，2026-11-28）"""
+    __tablename__ = 'mp_ad_free_users'
+    __table_args__ = (
+        UniqueConstraint('user_id', name='uq_ad_free_user'),
+        {'mysql_charset': 'utf8mb4'},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    user_id = Column(String(64), nullable=False, comment='用户openid')
+    is_permanent_free_ad = Column(Boolean, default=False, comment='是否授予永久免广告(isPermanentFreeAd)')
+    create_time = Column(DateTime, nullable=True, comment='创建时间(createTime)')
+    status = Column(Boolean, default=True, comment='是否启用(1启用/0停用)')

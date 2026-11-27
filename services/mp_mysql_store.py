@@ -21,10 +21,16 @@ from sqlalchemy import create_engine, func as sa_func
 from sqlalchemy.orm import Session
 
 import config
-from models.database import Base, MpUser, MpKv, MpBehaviorEvent, MpPushLog
+from models.database import (
+    Base, MpUser, MpKv, MpBehaviorEvent, MpPushLog,
+    MpAdSessionUnlock, MpAdFreeUser, get_china_now,
+)
 
 _ENGINE = None
-_TABLES = (MpUser.__table__, MpKv.__table__, MpBehaviorEvent.__table__, MpPushLog.__table__)
+_TABLES = (
+    MpUser.__table__, MpKv.__table__, MpBehaviorEvent.__table__, MpPushLog.__table__,
+    MpAdSessionUnlock.__table__, MpAdFreeUser.__table__,
+)
 
 # mp_users 已知列 -> 读取缺省值（与原 JSON 时代各调用方 .get() 的隐含默认一致）
 _USER_FIELDS = {
@@ -304,3 +310,82 @@ def push_logs_save(logs):
                 payload=x,
             ))
         s.commit()
+
+
+# ---- 贡献榜广告解锁（2026-11-28 需求1/3：场次解锁标记 + 永久免广告）----
+
+def ad_session_unlock_get(user_id, session_id):
+    """查 (openid, 场次) 解锁行；已解锁返回 True，未解锁/无行返回 False。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpAdSessionUnlock)
+               .filter(MpAdSessionUnlock.user_id == str(user_id),
+                       MpAdSessionUnlock.live_session_id == int(session_id),
+                       MpAdSessionUnlock.is_unlock.is_(True))
+               .first())
+        return row is not None
+
+
+def ad_session_unlock_put(user_id, session_id):
+    """幂等写入解锁标记（唯一键 openid×场次）。返回 True=本次新解锁，False=此前已解锁。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpAdSessionUnlock)
+               .filter(MpAdSessionUnlock.user_id == str(user_id),
+                       MpAdSessionUnlock.live_session_id == int(session_id))
+               .first())
+        if row is None:
+            s.add(MpAdSessionUnlock(
+                user_id=str(user_id),
+                live_session_id=int(session_id),
+                is_unlock=True,
+                unlock_time=get_china_now(),
+            ))
+            s.commit()
+            return True
+        if not row.is_unlock:
+            row.is_unlock = True
+            row.unlock_time = get_china_now()
+            s.commit()
+            return True
+        return False
+
+
+def _ad_free_row_dict(row):
+    return {
+        'user_id': row.user_id,
+        'is_permanent_free_ad': bool(row.is_permanent_free_ad),
+        'create_time': row.create_time.strftime('%Y-%m-%d %H:%M:%S') if row.create_time else '',
+        'status': bool(row.status),
+    }
+
+
+def ad_free_get(user_id):
+    """查永久免广告行；返回 dict 或 None。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpAdFreeUser)
+               .filter(MpAdFreeUser.user_id == str(user_id))
+               .first())
+        return _ad_free_row_dict(row) if row is not None else None
+
+
+def ad_free_upsert(user_id, enabled):
+    """授予/启用(enabled=True)或停用(enabled=False)永久免广告；统一按 openid 落库。
+    停用只置 status=0 保留授予记录；判定链认 status=1 且 is_permanent_free_ad=1。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpAdFreeUser)
+               .filter(MpAdFreeUser.user_id == str(user_id))
+               .first())
+        if row is None:
+            row = MpAdFreeUser(user_id=str(user_id), create_time=get_china_now())
+            s.add(row)
+        if enabled:
+            row.is_permanent_free_ad = True
+        row.status = bool(enabled)
+        s.commit()
+        return _ad_free_row_dict(row)
+
+
+def ad_free_list():
+    """全部永久免广告记录（含停用的，面板展示用），新授予在前。"""
+    with Session(_engine()) as s:
+        rows = s.query(MpAdFreeUser).order_by(MpAdFreeUser.id.desc()).all()
+        return [_ad_free_row_dict(r) for r in rows]

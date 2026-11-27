@@ -138,6 +138,7 @@
                     <button :class="['tab-btn', tab==='global-types' ? 'active' : '']" @click="switchTab('global-types')">提醒类型开关</button>
                     <button :class="['tab-btn', tab==='behavior' ? 'active' : '']" @click="switchTab('behavior')">行为监控</button>
                     <button :class="['tab-btn', tab==='logs' ? 'active' : '']" @click="switchTab('logs')">推送日志</button>
+                    <button :class="['tab-btn', tab==='ad-free' ? 'active' : '']" @click="switchTab('ad-free')">免广告</button>
                 </div>
 
                 <!-- 用户列表 -->
@@ -207,6 +208,55 @@
                                         <button @click="testPush(u)" class="link-action">测试推送</button>
                                         <button @click="openEditModal(u)" class="link-action">编辑</button>
                                         <button @click="deleteUser(u)" class="link-action is-danger">删除</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 永久免广告 -->
+                <div v-if="tab==='ad-free'" class="card">
+                    <div class="card-head">
+                        <h2>永久免广告（<span v-text="adFree.list.length"></span>）</h2>
+                    </div>
+                    <div class="card-body" style="border-bottom:1px solid var(--line-2);">
+                        <div class="flex flex-wrap gap-2" style="align-items:center;">
+                            <input class="input inline-edit-input" style="width:340px;" v-model="adFree.input"
+                                   placeholder="粘贴用户 openid 或小程序通知ID（ut_ 开头）">
+                            <button class="btn btn-primary btn-sm" :disabled="adFree.saving || !adFree.input.trim()"
+                                    @click="grantAdFree">授予免广告</button>
+                            <span class="text-faint fs-12">该权限判定优先级最高：进入贡献榜自动解锁，跳过激励视频广告，不受场次解锁限制</span>
+                        </div>
+                        <p v-if="adFree.error" class="fs-13 text-danger" style="margin:8px 0 0;" v-text="adFree.error"></p>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="table table-cards">
+                            <thead>
+                                <tr>
+                                    <th>用户（昵称 / openid）</th>
+                                    <th>授予时间</th>
+                                    <th>状态</th>
+                                    <th class="th-r">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="adFree.list.length === 0">
+                                    <td colspan="4" class="empty-state">暂无永久免广告用户</td>
+                                </tr>
+                                <tr v-for="u in adFree.list" :key="u.user_id">
+                                    <td data-label="用户">
+                                        <div class="clip bold fs-13" v-if="u.nickname" v-text="u.nickname"></div>
+                                        <div class="mono text-faint" v-text="u.user_id"></div>
+                                    </td>
+                                    <td data-label="授予时间" class="text-muted" style="white-space:nowrap;" v-text="u.create_time"></td>
+                                    <td data-label="状态">
+                                        <span v-if="u.status" class="text-ok">启用</span>
+                                        <span v-else class="text-faint">已停用</span>
+                                    </td>
+                                    <td data-label="操作" class="td-r" style="white-space:nowrap;">
+                                        <button v-if="!u.status" @click="toggleAdFree(u, true)" class="link-action">启用</button>
+                                        <button v-else @click="toggleAdFree(u, false)" class="link-action is-danger">停用</button>
                                     </td>
                                 </tr>
                             </tbody>
@@ -653,6 +703,7 @@
             summary: { users: 0, subscribed: 0, total_credits: 0, push: {}, max_credits: 200, type_names: {} },
             users: [],
             userFilter: '',
+            adFree: { list: [], input: '', saving: false, error: '' },
             logs: [],
             logFilter: { openid: '', etype: '', success: 'all' },
             showModal: false,
@@ -750,6 +801,43 @@
                 if (t === 'logs') this.loadLogs(); else this.loadAll();
                 if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); this.loadGiftCollectHome(); }
                 if (t === 'behavior') this.loadBehavior();
+                if (t === 'ad-free') this.loadAdFree();
+            },
+            async loadAdFree() {
+                try {
+                    const d = await this.api('/api/mp-admin/ad-free-users');
+                    this.adFree.list = d.list || [];
+                    this.adFree.error = '';
+                } catch (e) { this.adFree.error = e.message; }
+            },
+            async grantAdFree() {
+                const key = this.adFree.input.trim();
+                if (!key) return;
+                if (!confirm('确认授予该用户永久免广告？判定优先级最高，进入贡献榜自动解锁。')) return;
+                this.adFree.saving = true;
+                this.adFree.error = '';
+                try {
+                    await this.api('/api/mp-admin/users/' + encodeURIComponent(key) + '/ad-free', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: true })
+                    });
+                    this.adFree.input = '';
+                    await this.loadAdFree();
+                } catch (e) { this.adFree.error = e.message; }
+                this.adFree.saving = false;
+            },
+            async toggleAdFree(u, enabled) {
+                if (!enabled && !confirm('停用后该用户恢复按场次解锁判定，确认停用？')) return;
+                this.adFree.error = '';
+                try {
+                    await this.api('/api/mp-admin/users/' + encodeURIComponent(u.user_id) + '/ad-free', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: enabled })
+                    });
+                    await this.loadAdFree();
+                } catch (e) { this.adFree.error = e.message; }
             },
             async clearPushLogs() {
                 if (!confirm('确认清除推送日志' + (this.clearLogType ? ('（' + this.typeName(this.clearLogType) + '）') : '（全部类型）') + '？')) return;

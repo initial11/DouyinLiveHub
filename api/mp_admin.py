@@ -17,6 +17,7 @@ from api.mini_program import (
     send_test_message, get_feature_flags, set_feature_flag, ok, fail,
 )
 from services.push_log import list_push_logs, push_log_stats
+from services import mp_mysql_store
 from utils.logger import get_logger
 
 logger = get_logger("api_mp_admin")
@@ -294,6 +295,54 @@ def init_mp_admin_api(data_service=None):
         if not result:
             result['enabled'] = _gc_set(bool(data.get('enabled', True)))
         return ok(result)
+
+    # ---- 永久免广告（2026-11-28 需求3：后台配置入口，判定优先级最高）----
+
+    def _resolve_ad_user(key):
+        """录入键支持 openid 或 ut_ 业务token（小程序通知ID），统一解析为 openid。"""
+        key = (key or '').strip()
+        if not key:
+            return None
+        with _STORE_LOCK:
+            store = _load_store()
+        if key in store:
+            return key
+        if key.startswith('ut_'):
+            from api.mini_program import _openid_by_token
+            return _openid_by_token(key) or None
+        return None
+
+    @bp.route('/ad-free-users', methods=['GET'])
+    def ad_free_users():
+        """永久免广告用户列表（含停用的）。"""
+        try:
+            rows = mp_mysql_store.ad_free_list()
+        except Exception as e:
+            logger.error(f'查询永久免广告列表失败: {e}')
+            return fail(1, str(e))
+        with _STORE_LOCK:
+            store = _load_store()
+        for r in rows:
+            rec = store.get(r.get('user_id')) or {}
+            r['nickname'] = rec.get('nickname') or ''
+        return ok({'list': rows, 'total': len(rows)})
+
+    @bp.route('/users/<key>/ad-free', methods=['POST'])
+    def set_user_ad_free(key):
+        """授予/停用指定用户永久免广告。key 支持 openid 或 ut_ 通知ID。body: {enabled: bool}"""
+        body = request.get_json(silent=True) or {}
+        enabled = body.get('enabled')
+        if not isinstance(enabled, bool):
+            return fail(1, '缺少 enabled 布尔值')
+        openid = _resolve_ad_user(key)
+        if not openid:
+            return fail(1, '未找到用户：请填 openid 或 ut_ 开头的小程序通知ID')
+        try:
+            mp_mysql_store.ad_free_upsert(openid, enabled)
+        except Exception as e:
+            logger.error(f'设置永久免广告失败 openid={openid}: {e}')
+            return fail(1, str(e))
+        return ok({'openid': openid, 'enabled': enabled})
 
     @bp.route('/custom-notify', methods=['POST'])
     def custom_notify_send():

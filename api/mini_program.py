@@ -109,6 +109,44 @@ def get_feature_flags():
     return {t: bool(flags.get(t, True)) for t in TEMPLATE_IDS}
 
 
+# ---------------------------------------------------------------------------
+# 贡献榜广告解锁（2026-11-28 需求1/3）
+# 指定主播场次观看激励视频一次即解锁该场次贡献榜（mp_ad_session_unlocks，按
+# openid×场次幂等）；后台可给指定用户配置永久免广告（mp_ad_free_users，判定
+# 优先级最高）。其他主播场次零影响。
+AD_UNLOCK_ROOMS = {'9896719.', 'woaihualai666'}  # 陈泽- / 陈泽陈泽
+
+
+def ad_unlock_enabled():
+    """应急总开关：mp_kv feature_flags 的 ad_unlock_contrib（缺省开）。"""
+    try:
+        with _FLAGS_LOCK:
+            return bool(_load_flags().get('ad_unlock_contrib', True))
+    except Exception:
+        return True
+
+
+def contrib_ad_locked(openid, live_id, session_id):
+    """贡献榜是否锁定。判定顺序：永久免广告（最高）> 场次已解锁 > 锁定。
+    openid 为空（未带登录态的访问）按锁定处理，防止绕过广告。"""
+    if live_id not in AD_UNLOCK_ROOMS:
+        return False
+    if not ad_unlock_enabled():
+        return False
+    if not openid:
+        return True
+    try:
+        free = mp_mysql_store.ad_free_get(openid)
+        if free and free.get('status') and free.get('is_permanent_free_ad'):
+            return False
+        if mp_mysql_store.ad_session_unlock_get(openid, session_id):
+            return False
+    except Exception as e:
+        logger.warning(f'贡献榜解锁判定异常 openid={openid} session={session_id}: {e}')
+        return True
+    return True
+
+
 def _render_message_data(etype, streamer_name, detail, now, remaining=None, title=None):
     """订阅消息 data 字段，按模板关键词 key 精确生成。
 
@@ -1307,6 +1345,16 @@ def init_mini_program_api(data_service, room_manager):
                 report['gift_collect_off'] = (not _gc_home_enabled()) if session_obj.live_id in HOME_STREAMER_IDS else (not _gc_enabled())
             except Exception:
                 report['gift_collect_off'] = False
+            # 贡献榜广告解锁：锁定时不下发榜单数据（防抓包绕过），统计/排序逻辑零改动
+            try:
+                locked = contrib_ad_locked(request.args.get('openid') or '',
+                                           session_obj.live_id, session_obj.id)
+            except Exception as e:
+                logger.warning(f'contrib ad gate 异常: {e}')
+                locked = False
+            report['contrib_locked'] = bool(locked)
+            if locked:
+                report['ranking'] = []
             return ok(report)
         except Exception as e:
             logger.error(f"/api/mini-program/live-report/session 失败: {e}")
@@ -1924,6 +1972,37 @@ def init_mini_program_api(data_service, room_manager):
         from api.rooms import _load_home_order
         return ok({'order': _load_home_order()})
 
+    @bp.route('/mini-program/contrib-unlock', methods=['POST'])
+    def contrib_unlock():
+        """观看激励视频后回传解锁（需求1）。openid 由网关按 token 定版，幂等。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            try:
+                session_id = int(body.get('session_id') or 0)
+            except (TypeError, ValueError):
+                return fail(1, 'session_id 格式错误')
+            if not openid or not session_id:
+                return fail(1, '缺少 openid 或 session_id')
+
+            db = data_service.get_session()
+            try:
+                sess = db.query(LiveSession).filter(LiveSession.id == session_id).first()
+            finally:
+                db.close()
+            if not sess:
+                return fail(1, '场次不存在')
+            if sess.live_id not in AD_UNLOCK_ROOMS:
+                return fail(1, '该场次无需解锁')
+            if not ad_unlock_enabled():
+                return ok({'unlocked': True, 'note': 'switch_off'})
+
+            created = mp_mysql_store.ad_session_unlock_put(openid, session_id)
+            return ok({'unlocked': True, 'created': bool(created)})
+        except Exception as e:
+            logger.error(f"/api/mini-program/contrib-unlock 失败: {e}")
+            return fail(1, '服务器开小差了，请稍后重试')
+
     @bp.route('/mini-program/live-report/contributor', methods=['GET'])
     def live_report_contributor():
         """贡献榜用户明细：送了什么礼物/数量/价值 + 最近弹幕。query: session_id, user_id"""
@@ -1932,6 +2011,15 @@ def init_mini_program_api(data_service, room_manager):
             user_id = (request.args.get('user_id') or '').strip()
             if not session_id or not user_id:
                 return fail(1, '缺少 session_id 或 user_id')
+            # 锁定场次禁止拉取贡献明细（与榜单同闸，防直接调接口绕过）
+            _lk_db = data_service.get_session()
+            try:
+                _lk_sess = _lk_db.query(LiveSession).filter(LiveSession.id == int(session_id)).first()
+            finally:
+                _lk_db.close()
+            if _lk_sess and contrib_ad_locked(request.args.get('openid') or '',
+                                              _lk_sess.live_id, _lk_sess.id):
+                return fail(1, '请先观看广告解锁本场贡献榜')
             db = data_service.get_session()
             try:
                 gifts = (db.query(GiftMessage)
