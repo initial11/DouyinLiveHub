@@ -204,11 +204,16 @@ def _wechat_access_token():
     with _ACCESS_TOKEN_LOCK:
         if _ACCESS_TOKEN_CACHE['token'] and time.time() < _ACCESS_TOKEN_CACHE['expires_at'] - 60:
             return _ACCESS_TOKEN_CACHE['token']
-    r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
-        'grant_type': 'client_credential',
-        'appid': WX_APPID,
-        'secret': WX_SECRET,
-    }, timeout=10)
+    try:
+        r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
+            'grant_type': 'client_credential',
+            'appid': WX_APPID,
+            'secret': WX_SECRET,
+        }, timeout=10)
+    except requests.RequestException:
+        # 同 exchange_openid：连接异常文本含 secret，不得下发或明文入库
+        logger.error('获取 access_token 连接失败（微信接口不可达）')
+        raise RuntimeError('微信接口连接失败，请稍后重试')
     data = r.json()
     token = data.get('access_token')
     if not token:
@@ -223,12 +228,18 @@ def exchange_openid(code):
     """wx.login 的 code 换真实 openid（code2session）。"""
     if not WX_APPID or not WX_SECRET:
         raise RuntimeError('未配置 WX_APPID/WX_SECRET')
-    r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
-        'appid': WX_APPID,
-        'secret': WX_SECRET,
-        'js_code': code,
-        'grant_type': 'authorization_code',
-    }, timeout=10)
+    try:
+        r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
+            'appid': WX_APPID,
+            'secret': WX_SECRET,
+            'js_code': code,
+            'grant_type': 'authorization_code',
+        }, timeout=10)
+    except requests.RequestException:
+        # requests 连接异常的文本含完整 URL（带 appid/secret），绝不能下发或明文入库。
+        # 明细只打服务端日志（logger 全局有 secret= 脱敏）。
+        logger.error('code2session 连接失败（微信接口不可达）')
+        raise RuntimeError('微信接口连接失败，请稍后重试')
     data = r.json()
     openid = data.get('openid')
     if not openid:
@@ -1126,7 +1137,7 @@ def init_mini_program_api(data_service, room_manager):
                 openid = exchange_openid(code)
             except Exception as e:
                 logger.error(f"code2session 失败: {e}")
-                return fail(1, f'openid 换取失败: {e}')
+                return fail(1, '登录状态获取失败，请稍后重试')
         user_token = 'ut_' + uuid.uuid4().hex
         expires_at = int(time.time()) + 30 * 24 * 3600
         # token 落 store：写接口据此做归属校验（见 _check_token）
