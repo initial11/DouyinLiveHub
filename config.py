@@ -58,7 +58,13 @@ PROXY_PORT = int(os.getenv('PROXY_PORT', '7890'))  # 代理端口
 PROXY_TYPE = os.getenv('PROXY_TYPE', 'http')  # 代理类型: http, socks5
 
 # WebSocket配置
-SOCKETIO_CORS_ALLOWED_ORIGINS = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS', '*')
+# cors_allowed_origins 传字符串会被 Flask-SocketIO 当正则处理——多域名用逗号拼接后
+# 永远匹配不上（2026-12-09 WS 全拒事故）。这里统一解析为列表（'*' 保留原样=放行所有）。
+_SOCKETIO_CORS_RAW = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS', '*')
+if _SOCKETIO_CORS_RAW == '*':
+    SOCKETIO_CORS_ALLOWED_ORIGINS = '*'
+else:
+    SOCKETIO_CORS_ALLOWED_ORIGINS = [x.strip() for x in _SOCKETIO_CORS_RAW.split(',') if x.strip()]
 SOCKETIO_LOGGER = os.getenv('SOCKETIO_LOGGER', 'False') == 'True'
 SOCKETIO_ENGINEIO_LOGGER = os.getenv('SOCKETIO_ENGINEIO_LOGGER', 'False') == 'True'
 SOCKETIO_ASYNC_MODE = os.getenv('SOCKETIO_ASYNC_MODE', 'threading')
