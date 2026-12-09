@@ -82,4 +82,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # 启动命令
 # 生产启动方式：gunicorn + gevent 协程 worker（单进程承载数千并发连接）
 # worker 数保持 1：SocketIO 多进程需配 message queue（Redis），当前 2G 内存机器不上
-CMD ["gunicorn", "-w", "1", "-k", "gevent", "-b", "0.0.0.0:7654", "--timeout", "120", "app:app"]
+CMD ["gunicorn", "-w", "1", "-k", "geventwebsocket.gunicorn.workers.GeventWebSocketWorker", "-b", "0.0.0.0:7654", "--timeout", "120", "app:app"]

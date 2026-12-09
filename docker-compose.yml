@@ -23,7 +23,9 @@ services:
         hard: 65535
     # 生产启动：gunicorn + gevent 协程 worker（覆盖镜像内 CMD，免重建镜像即可生效）
     # worker 数保持 1：SocketIO 多进程需配 message queue（Redis），当前 2G 内存机器不上
-    command: gunicorn -w 1 -k gevent -b 0.0.0.0:7654 --timeout 120 app:app
+    # worker 类必须用 gevent-websocket 自带的 GeventWebSocketWorker——普通 gevent worker
+    # 不注入 ws.handler environ，WebSocket 升级会 500（engineio 直接 raise）
+    command: gunicorn -w 1 -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -b 0.0.0.0:7654 --timeout 120 app:app
     logging:
       driver: json-file
       options:
