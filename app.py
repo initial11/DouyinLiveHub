@@ -6,10 +6,11 @@ import os
 import re
 import secrets
 import threading
+import requests
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
-from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect, url_for
+from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect, url_for, make_response
 from flask_socketio import SocketIO, emit, join_room
 from sqlalchemy import inspect as sa_inspect, text
 
@@ -200,47 +201,61 @@ def healthz():
 
 
 # 静态文件路由
-# 等级图标/粉丝团徽章改走抖音官方图床（2026-12-09）：302 跳转官方地址，
-# 图片字节从抖音 CDN 直达客户端，不再占用服务器出口带宽（实测无防盗链，
-# 面板/微信小程序 Referer 均可访问）。官方地址无灰色徽章变体，_gray 与
-# 未知文件回落本地目录（行为与改动前一致）。
+# 等级图标/粉丝团徽章走抖音官方图床（2026-12-09）。两种客户端两条路：
+# - Web 面板/新版小程序：前端直接拼官方 URL，直连抖音 CDN，不经服务器；
+# - 老版小程序：仍请求本路由。实测微信 <image> 不跟随 302 跨域重定向
+#   （会把重定向 HTML 当图片体导致图标裂图），所以本路由改为「代取字节」：
+#   从官方图床取图回 200 + 图片字节，带 1 天缓存头让 EdgeOne/浏览器边缘缓存，
+#   每个图标每天最多回源一次。官方图床无灰色徽章变体，_gray 与未知文件回落本地。
 _DOUYINPIC_BASE = 'https://p11-webcast.douyinpic.com/img/webcast'
 _LEVEL_OFFICIAL_URL = _DOUYINPIC_BASE + '/new_user_grade_level_v1_{level}.png~tplv-obj.image'
 _FANSCLUB_OFFICIAL_URL = _DOUYINPIC_BASE + '/fansclub_new_advanced_badge_{level}_xmp.png~tplv-obj.image'
 _LEVEL_FILENAME_RE = re.compile(r'^level_(\d{1,3})\.png$')
 _FANSCLUB_FILENAME_RE = re.compile(r'^fansclub_(\d{1,3})\.png$')
+# douyinpic 带 Referer 防盗链，代理取图需带抖音站内 Referer（同 /mini-program/img 代理）
+_OFFICIAL_FETCH_HEADERS = {
+    'Referer': 'https://www.douyin.com/',
+    'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                   '(KHTML, like Gecko) Chrome/120.0 Safari/537.36'),
+}
 
 
-def _redirect_to_official(url_pattern, match, min_level, max_level):
-    """命中官方地址合法范围时返回带缓存头的 302；否则返回 None 回落本地。"""
+def _serve_official_or_local(url_pattern, match, min_level, max_level, local_dir, filename):
+    """合法等级范围：代理官方图床字节（1 天缓存头）；失败/超范围/灰色：回落本地文件。"""
     level = int(match.group(1))
-    if not (min_level <= level <= max_level):
-        return None
-    resp = redirect(url_pattern.format(level=level))
-    # 重定向本身让浏览器缓存一天：同图标二次访问连 302 都不发
-    resp.headers['Cache-Control'] = 'public, max-age=86400'
-    return resp
+    if min_level <= level <= max_level:
+        try:
+            r = requests.get(url_pattern.format(level=level),
+                             headers=_OFFICIAL_FETCH_HEADERS, timeout=8)
+            # 校验 PNG 魔数，防官方改版后回 HTML 错误页当图片下发
+            if r.status_code == 200 and r.content[:4] == b'\x89PNG':
+                resp = make_response(r.content)
+                resp.headers['Content-Type'] = 'image/png'
+                resp.headers['Cache-Control'] = 'public, max-age=86400'
+                return resp
+            logger.warning(f'官方图床返回异常 status={r.status_code} file={filename}，回落本地')
+        except Exception as e:
+            logger.warning(f'代理官方图床失败 file={filename}: {e}，回落本地')
+    return send_from_directory(local_dir, filename)
 
 
 @app.route('/level_img/<path:filename>')
 def serve_level_img(filename):
-    """等级图标：官方地址优先，本地兜底"""
+    """等级图标：官方图床代取，本地兜底"""
     m = _LEVEL_FILENAME_RE.match(filename)
     if m:
-        resp = _redirect_to_official(_LEVEL_OFFICIAL_URL, m, 1, 75)
-        if resp:
-            return resp
+        return _serve_official_or_local(_LEVEL_OFFICIAL_URL, m, 1, 75,
+                                        'data/level_img', filename)
     return send_from_directory('data/level_img', filename)
 
 
 @app.route('/fansclub_img/<path:filename>')
 def serve_fansclub_img(filename):
-    """粉丝团徽章：官方地址优先（_gray 变体无官方地址，走本地）"""
+    """粉丝团徽章：官方图床代取（_gray 变体无官方地址，走本地）"""
     m = _FANSCLUB_FILENAME_RE.match(filename)
     if m:
-        resp = _redirect_to_official(_FANSCLUB_OFFICIAL_URL, m, 1, 20)
-        if resp:
-            return resp
+        return _serve_official_or_local(_FANSCLUB_OFFICIAL_URL, m, 1, 20,
+                                        'data/fansclub_img', filename)
     return send_from_directory('data/fansclub_img', filename)
 
 
