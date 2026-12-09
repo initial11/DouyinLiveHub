@@ -571,7 +571,20 @@ def landing_page():
 # （需要停服时用宿主机 docker restart，不走 Socket.IO）
 
 
-if __name__ == '__main__':
+_background_services_started = False
+
+
+def _start_background_services():
+    """启动定时任务与后台线程。
+
+    gunicorn 以 `gunicorn app:app` 模块导入方式加载，不会执行 __main__ 块；
+    该函数改为模块级调用，保证 python app.py 直跑与 gunicorn 两种启动方式下
+    调度器/Cookie 探测/人脸监控/终端面板都照常启动。幂等，防重复启动。
+    """
+    global _background_services_started
+    if _background_services_started:
+        return
+    _background_services_started = True
     try:
         # 注册 Cookie 健康检查任务（tick 内部自行判断定时/被动触发时机）
         scheduler_service.add_job(
@@ -610,7 +623,16 @@ if __name__ == '__main__':
 
         logger.info("抖音直播监控平台启动中...")
         logger.info(f"数据库: {config.DATABASE_URL}")
+    except Exception:
+        logger.exception("后台服务启动失败")
 
+
+# 模块级启动后台服务（gunicorn 导入路径与 python app.py 直跑路径都会经过这里）
+_start_background_services()
+
+
+if __name__ == '__main__':
+    try:
         # 运行Flask应用
         socketio.run(
             app,

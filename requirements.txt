@@ -34,6 +34,9 @@ wcwidth>=0.2.0
 # Environment
 python-dotenv>=1.0.0
 
+# 生产级 WSGI 服务（gevent 协程 worker，见 docker-compose command）
+gunicorn>=21.2.0
+
 # Other
 gevent>=23.9.0
 gevent-websocket>=0.10.1
