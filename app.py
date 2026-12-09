@@ -480,6 +480,53 @@ def fansclub_cors(resp):
     return resp
 
 
+# ==================== 带宽优化（3Mbps 小水管关键改动） ====================
+# 200 人并发时 3Mbps（≈375KB/s 总出口）是第一瓶颈，gzip 可把 JSON/HTML 体积压到 1/5~1/10。
+GZIP_MIN_SIZE = 500          # 小于 500B 的响应不值得压（CPU 换不来带宽）
+GZIP_TYPES = {'application/json', 'text/html', 'text/css', 'application/javascript',
+              'text/plain', 'image/svg+xml'}
+STATIC_CACHE_LONG = 'public, max-age=604800'   # 等级/粉丝团图标基本不变，缓存 7 天
+STATIC_CACHE_SHORT = 'public, max-age=3600'    # 常规静态资源缓存 1 小时
+
+import gzip as _gzip
+
+
+@app.after_request
+def compress_and_cache(resp):
+    """响应 gzip 压缩 + 静态资源缓存头。跳过流式响应与已压缩内容。"""
+    try:
+        ctype = (resp.content_type or '').split(';')[0].strip().lower()
+        # 客户端不支持 gzip 就不压
+        accept_encoding = request.headers.get('Accept-Encoding', '')
+        if 'gzip' not in accept_encoding.lower():
+            return resp
+        # 已有 Content-Encoding / 状态码不适合压缩 / 类型不匹配则跳过
+        if (resp.headers.get('Content-Encoding')
+                or resp.status_code not in (200, 304)
+                or resp.direct_passthrough
+                or ctype not in GZIP_TYPES):
+            return resp
+
+        if resp.status_code == 200:
+            body = b''.join(resp.response)
+            if len(body) >= GZIP_MIN_SIZE:
+                compressed = _gzip.compress(body, compresslevel=5)  # 5 是速度/压缩比平衡点
+                if len(compressed) < len(body):
+                    resp.set_data(compressed)
+                    resp.headers['Content-Encoding'] = 'gzip'
+                    resp.headers['Content-Length'] = str(len(compressed))
+                    resp.headers['Vary'] = 'Accept-Encoding'
+
+        # 静态资源缓存头：200 人重复加载同一批图标/页面时直接命中浏览器缓存，不耗出口带宽
+        if request.path.startswith('/static/') or request.path in ('/favicon.ico',):
+            resp.headers['Cache-Control'] = STATIC_CACHE_SHORT
+        elif request.path.startswith(('/level_img/', '/fansclub_img/')):
+            resp.headers['Cache-Control'] = STATIC_CACHE_LONG
+    except Exception as _e:
+        logger.warning(f"gzip/缓存头处理失败: {_e}")
+    return resp
+
+
 @app.before_request
 def initialize():
     """每个请求前检查初始化并执行登录保护。"""
