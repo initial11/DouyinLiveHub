@@ -3,6 +3,7 @@
 支持多直播间24小时监控、数据持久化存储
 """
 import os
+import re
 import secrets
 import threading
 from datetime import datetime, timedelta
@@ -199,15 +200,47 @@ def healthz():
 
 
 # 静态文件路由
+# 等级图标/粉丝团徽章改走抖音官方图床（2026-12-09）：302 跳转官方地址，
+# 图片字节从抖音 CDN 直达客户端，不再占用服务器出口带宽（实测无防盗链，
+# 面板/微信小程序 Referer 均可访问）。官方地址无灰色徽章变体，_gray 与
+# 未知文件回落本地目录（行为与改动前一致）。
+_DOUYINPIC_BASE = 'https://p11-webcast.douyinpic.com/img/webcast'
+_LEVEL_OFFICIAL_URL = _DOUYINPIC_BASE + '/new_user_grade_level_v1_{level}.png~tplv-obj.image'
+_FANSCLUB_OFFICIAL_URL = _DOUYINPIC_BASE + '/fansclub_new_advanced_badge_{level}_xmp.png~tplv-obj.image'
+_LEVEL_FILENAME_RE = re.compile(r'^level_(\d{1,3})\.png$')
+_FANSCLUB_FILENAME_RE = re.compile(r'^fansclub_(\d{1,3})\.png$')
+
+
+def _redirect_to_official(url_pattern, match, min_level, max_level):
+    """命中官方地址合法范围时返回带缓存头的 302；否则返回 None 回落本地。"""
+    level = int(match.group(1))
+    if not (min_level <= level <= max_level):
+        return None
+    resp = redirect(url_pattern.format(level=level))
+    # 重定向本身让浏览器缓存一天：同图标二次访问连 302 都不发
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+
 @app.route('/level_img/<path:filename>')
 def serve_level_img(filename):
-    """提供等级图标静态文件"""
+    """等级图标：官方地址优先，本地兜底"""
+    m = _LEVEL_FILENAME_RE.match(filename)
+    if m:
+        resp = _redirect_to_official(_LEVEL_OFFICIAL_URL, m, 1, 75)
+        if resp:
+            return resp
     return send_from_directory('data/level_img', filename)
 
 
 @app.route('/fansclub_img/<path:filename>')
 def serve_fansclub_img(filename):
-    """提供粉丝团等级图标静态文件"""
+    """粉丝团徽章：官方地址优先（_gray 变体无官方地址，走本地）"""
+    m = _FANSCLUB_FILENAME_RE.match(filename)
+    if m:
+        resp = _redirect_to_official(_FANSCLUB_OFFICIAL_URL, m, 1, 20)
+        if resp:
+            return resp
     return send_from_directory('data/fansclub_img', filename)
 
 
