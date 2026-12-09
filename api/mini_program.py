@@ -1705,7 +1705,7 @@ def init_mini_program_api(data_service, room_manager):
             return ok({'list': items, 'total': len(items)})
         except Exception as ex:
             logger.error(f"/api/mini-program/behavior-events 失败: {ex}")
-            return fail(1, str(ex))
+            return fail(1, '运行日志获取失败，请稍后重试')
 
     @bp.route('/mini-program/feature-flags', methods=['GET'])
     def mini_program_feature_flags():
