@@ -1,326 +1,48 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>登录 · 泽门小助手</title>
-<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap">
-<style>
-/* ===== 基础与重置 ===== */
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{
-  --navy-900:#0A1424;
-  --navy-800:#0E1B2E;
-  --navy-700:#13263F;
-  --ink:#16233A;
-  --ink-soft:#55637C;
-  --ink-faint:#8A96AB;
-  --line:#E4E9F1;
-  --bg:#F4F6FA;
-  --card:#FFFFFF;
-  --teal:#0FB5A4;
-  --teal-dark:#0C9488;
-  --teal-soft:#E4F6F3;
-  --danger:#E5484D;
-  --danger-soft:#FDECEC;
-  --radius:16px;
-  --shadow:0 24px 60px -20px rgba(14,27,46,.16);
-}
-html,body{height:100%}
-body{
-  font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  background:var(--bg);
-  color:var(--ink);
-  -webkit-font-smoothing:antialiased;
-  line-height:1.5;
-}
-a{color:var(--teal-dark);text-decoration:none;font-weight:500}
-a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:6px}
-/* ===== 布局 ===== */
-.page{display:grid;grid-template-columns:minmax(380px,44%) 1fr;min-height:100vh}
-/* ===== 左侧品牌区 ===== */
-.brand{
-  position:relative;overflow:hidden;display:flex;flex-direction:column;
-  justify-content:space-between;padding:44px 52px;
-  background:linear-gradient(160deg,var(--navy-900) 0%,var(--navy-800) 55%,#12304A 100%);
-  color:#EAF1FA;
-}
-.brand::before,.brand::after{
-  content:"";position:absolute;border-radius:50%;filter:blur(70px);pointer-events:none;
-}
-.brand::before{width:420px;height:420px;top:-140px;right:-120px;background:rgba(47,209,191,.28)}
-.brand::after{width:380px;height:380px;bottom:-150px;left:-110px;background:rgba(64,128,214,.30)}
-.brand-inner{position:relative;z-index:1}
-.logo{display:flex;align-items:center;gap:12px;font-weight:700;font-size:19px;letter-spacing:.5px}
-.logo-mark{width:34px;height:34px;flex:none;border-radius:9px;background:rgba(255,255,255,.08);
-  display:grid;place-items:center;border:1px solid rgba(255,255,255,.14)}
-.logo-mark svg{width:20px;height:20px}
-.brand-head{margin-top:14vh;max-width:460px}
-.brand-head h1{
-  font-family:"Noto Serif SC","Songti SC",serif;
-  font-size:clamp(26px,2.6vw,36px);font-weight:700;line-height:1.35;letter-spacing:.5px;
-}
-.brand-head p{margin-top:16px;font-size:15px;color:#9FB3CC;max-width:400px}
-.features{margin-top:36px;display:grid;gap:14px}
-.feature{display:flex;align-items:center;gap:12px;font-size:14px;color:#C7D5E6}
-.feature svg{width:18px;height:18px;flex:none}
-.brand-foot{position:relative;z-index:1;font-size:12.5px;color:#6E84A0}
-.brand-foot .dots{letter-spacing:4px;margin-right:8px;color:var(--teal)}
-/* 浮动装饰卡片 */
-.float-card{
-  position:absolute;z-index:1;right:44px;bottom:120px;
-  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);
-  backdrop-filter:blur(10px);border-radius:14px;padding:14px 18px;
-  display:flex;align-items:center;gap:12px;font-size:13px;color:#E7EFF8;
-  box-shadow:0 18px 40px -18px rgba(0,0,0,.5);
-  animation:float 7s ease-in-out infinite;
-}
-.float-card .ic{width:30px;height:30px;border-radius:9px;background:var(--teal);display:grid;place-items:center;flex:none}
-.float-card .ic svg{width:16px;height:16px}
-.float-card small{display:block;color:#9FB3CC;font-size:11.5px}
-@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
-/* ===== 右侧表单区 ===== */
-.form-side{display:flex;align-items:center;justify-content:center;padding:48px 24px}
-.form-wrap{width:100%;max-width:420px}
-.form-wrap .mobile-brand{display:none;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--navy-800);margin-bottom:28px}
-.mobile-brand .logo-mark{background:var(--navy-800);border:none}
-.form-head h2{font-size:26px;font-weight:700;letter-spacing:.3px}
-.form-head p{margin-top:8px;font-size:14px;color:var(--ink-soft)}
-form{margin-top:30px;display:grid;gap:18px}
-.field{display:grid;gap:8px}
-.field label{font-size:13.5px;font-weight:600;color:var(--ink)}
-.input-wrap{position:relative}
-.input-wrap svg.icon{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:var(--ink-faint);pointer-events:none}
-.input-wrap .toggle{
-  position:absolute;right:8px;top:50%;transform:translateY(-50%);
-  background:none;border:none;cursor:pointer;color:var(--ink-faint);
-  padding:8px;border-radius:8px;display:grid;place-items:center;
-}
-.input-wrap .toggle:hover{color:var(--ink-soft);background:#F0F3F8}
-.input-wrap .toggle svg{width:19px;height:19px}
-input[type="text"],input[type="password"]{
-  width:100%;height:50px;padding:0 44px;font-size:14.5px;color:var(--ink);
-  background:var(--card);border:1.5px solid var(--line);border-radius:12px;
-  transition:border-color .18s,box-shadow .18s;
-}
-input::placeholder{color:var(--ink-faint)}
-input:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 4px rgba(15,181,164,.14)}
-input.invalid{border-color:var(--danger);box-shadow:0 0 0 4px rgba(229,72,77,.10)}
-.err-msg{display:none;font-size:12.5px;color:var(--danger)}
-.err-msg.show{display:block}
-.row-opt{display:flex;align-items:center;justify-content:flex-start;font-size:13.5px}
-.remember{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--ink-soft);user-select:none}
-.remember input{width:16px;height:16px;accent-color:var(--teal);cursor:pointer}
-.btn-login{
-  height:50px;border:none;border-radius:12px;cursor:pointer;
-  background:linear-gradient(135deg,var(--teal) 0%,#0E9B9F 100%);
-  color:#fff;font-size:15.5px;font-weight:600;letter-spacing:2px;
-  display:flex;align-items:center;justify-content:center;gap:10px;
-  box-shadow:0 14px 28px -12px rgba(15,181,164,.55);
-  transition:transform .15s,box-shadow .15s,opacity .15s;
-}
-.btn-login:hover{transform:translateY(-1px);box-shadow:0 18px 32px -12px rgba(15,181,164,.6)}
-.btn-login:active{transform:translateY(0)}
-.btn-login.loading{opacity:.85;pointer-events:none}
-.spinner{display:none;width:18px;height:18px;border:2.5px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
-.btn-login.loading .spinner{display:inline-block}
-@keyframes spin{to{transform:rotate(360deg)}}
-/* ===== Toast ===== */
-.toast{
-  position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);
-  background:var(--navy-800);color:#fff;font-size:14px;
-  padding:13px 22px;border-radius:12px;box-shadow:var(--shadow);
-  opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:50;
-  display:flex;align-items:center;gap:10px;max-width:90vw;
-}
-.toast.show{opacity:1;transform:translate(-50%,0)}
-.toast svg{width:18px;height:18px;flex:none}
-/* ===== 响应式 ===== */
-@media (max-width:960px){
-  .page{grid-template-columns:1fr}
-  .brand{display:none}
-  .form-side{padding:40px 24px}
-  .form-wrap .mobile-brand{display:flex}
-}
-@media (max-width:640px){
-  input[type="text"],input[type="password"]{font-size:16px}
-  .row-opt,.remember{font-size:14px}
-}
-@media (max-width:480px){
-  .form-side{padding:32px 18px}
-  .form-head h2{font-size:23px}
-}
-/* ===== 动效偏好 ===== */
-@media (prefers-reduced-motion:reduce){
-  *{animation:none !important;transition:none !important}
-}
-</style>
-</head>
-<body>
-<div class="page">
-  <!-- ===== 左侧品牌区 ===== -->
-  <aside class="brand">
-    <div class="brand-inner">
-      <div class="logo">
-        <span class="logo-mark">
-          <svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7" stroke="#34D1BF" stroke-width="2.4" stroke-linecap="round"/><circle cx="18" cy="6" r="2.2" fill="#34D1BF"/><circle cx="6" cy="18" r="2.2" fill="#34D1BF"/></svg>
-        </span>
-        泽门小助手·管理面板
-      </div>
-      <div class="brand-head">
-        <h1>泽 门 永 存</h1>
-        <p>抖音直播 全程监控</p>
-      </div>
-      <div class="features">
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#34D1BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5.5v5.6c0 4.8 3.4 8.4 8 9.9 4.6-1.5 8-5.1 8-9.9V5.5L12 2Z"/><path d="m9 12 2 2 4-4.5"/></svg>
-          专为陈泽团队打造的直播监控小程序
-        </div>
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#34D1BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M18 4v3h-3"/><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M6 20v-3h3"/></svg>
-          从开播到下播 每一场直播的每个瞬间都被温柔守护
-        </div>
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#34D1BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          ZEMEN ASSISTANT · CHENZE LIVE MONITOR
-        </div>
-      </div>
-    </div>
-    <div class="float-card" aria-hidden="true">
-      <span class="ic">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#0E1B2E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5 5L20 6.5"/></svg>
-      </span>
-      <div>登录保护已开启<small>新设备验证 · 刚刚</small></div>
-    </div>
-    <div class="brand-foot"><span class="dots">● ● ●</span>© 2026 initial · All Rights Reserved</div>
-  </aside>
-  <!-- ===== 右侧表单区 ===== -->
-  <main class="form-side">
-    <div class="form-wrap">
-      <div class="mobile-brand">
-        <span class="logo-mark">
-          <svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7" stroke="#34D1BF" stroke-width="2.4" stroke-linecap="round"/><circle cx="18" cy="6" r="2.2" fill="#34D1BF"/><circle cx="6" cy="18" r="2.2" fill="#34D1BF"/></svg>
-        </span>
-        泽门小助手·管理面板
-      </div>
-      <div class="form-head">
-        <h2>欢迎回来</h2>
-        <p>登录你的账户，继续未完成的工作</p>
-      </div>
-      <form id="loginForm" novalidate>
-        <div class="field">
-          <label for="username">账户</label>
-          <div class="input-wrap">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            <input type="text" id="username" name="username" placeholder="请输入账户" autocomplete="username" required>
-          </div>
-          <p class="err-msg" id="userErr">请输入账户</p>
-        </div>
-        <div class="field">
-          <label for="password">密码</label>
-          <div class="input-wrap">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-            <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" required>
-            <button type="button" class="toggle" id="togglePwd" aria-label="显示密码" title="显示/隐藏密码">
-              <svg id="eyeOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-              <svg id="eyeClosed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1"/><path d="M6.6 6.6A16.6 16.6 0 0 0 2 12s3.5 7 10 7a10 0 0 0 4.6-1.1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
-            </button>
-          </div>
-          <p class="err-msg" id="pwdErr">请输入密码</p>
-        </div>
-        <div class="row-opt">
-          <label class="remember">
-            <input type="checkbox" id="remember"> 记住我
-          </label>
-        </div>
-        <button type="submit" class="btn-login" id="loginBtn">
-          <span class="spinner"></span>
-          <span id="btnText">登 录</span>
-        </button>
-      </form>
-    </div>
-  </main>
-</div>
-<div class="toast" id="toast" role="status" aria-live="polite">
-  <svg viewBox="0 0 24 24" fill="none" stroke="#34D1BF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5 5L20 6.5"/></svg>
-  <span id="toastText">操作成功</span>
-</div>
+<!--
+                        _oo0oo_
+                       o8888888o
+                       88" . "88
+                       (| -_- |)
+                       0\  =  /0
+                     ___/`---'\___
+                   .' \\|     |// '.
+                  / \\|||  :  |||// \
+                 / _||||| -:- |||||- \
+                |   | \\\  - /// |   |
+                | \_|  ''\---/''  |_/ |
+                \  .-\__  '-'  ___/-. /
+              ___'. .'  /--.--\  `. .'___
+           ."" '<  `.___\_<|>_/___.' >' "".
+          | | :  `- \`.;`\ _ /`;.`/ - ` : | |
+          \  \ `_.   \_ __\ /__ _/   .-` /  /
+      =====`-.____`.___ \_____/___.-`___.-'=====
+                        `=---='
+
+
+      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+            佛祖保佑    永不宕机    永无BUG
+
+        佛曰:
+            写字楼里写字间，写字间里程序员。
+            程序人员写程序，又拿程序换酒钱。
+            酒醒只在网上坐，酒醉还来网下眠。
+            酒醉酒醒日复日，网上网下年复年。
+            但愿老死电脑间，不愿鞠躬老板前。
+            奔驰宝马贵者趣，公交自行程序员。
+            别人笑我忒疯癫，我笑自己命太贱。
+            不见满街漂亮妹，哪个归得程序员？
+-->
 <script>
 (function () {
-  "use strict";
-  var form = document.getElementById("loginForm");
-  var username = document.getElementById("username");
-  var pwd = document.getElementById("password");
-  var userErr = document.getElementById("userErr");
-  var pwdErr = document.getElementById("pwdErr");
-  var btn = document.getElementById("loginBtn");
-  var btnText = document.getElementById("btnText");
-  var remember = document.getElementById("remember");
-  var toast = document.getElementById("toast");
-  var toastText = document.getElementById("toastText");
-  // ===== Toast =====
-  var toastTimer = null;
-  function showToast(msg) {
-    toastText.textContent = msg;
-    toast.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 2600);
-  }
-  // ===== 记住我（本地记忆） =====
-  try {
-    if (localStorage.getItem("aurora_remembered_user")) {
-      username.value = localStorage.getItem("aurora_remembered_user");
-      remember.checked = true;
-    }
-  } catch (e) {}
-  // ===== 密码显隐 =====
-  var eyeOpen = document.getElementById("eyeOpen");
-  var eyeClosed = document.getElementById("eyeClosed");
-  var togglePwd = document.getElementById("togglePwd");
-  togglePwd.addEventListener("click", function () {
-    var hidden = pwd.type === "password";
-    pwd.type = hidden ? "text" : "password";
-    eyeOpen.style.display = hidden ? "none" : "";
-    eyeClosed.style.display = hidden ? "" : "none";
-    togglePwd.setAttribute("aria-label", hidden ? "隐藏密码" : "显示密码");
+  var target = 'https://dy.czlive.top/';
+
+  try { history.replaceState(null, '', location.href); } catch (e) {}
+
+  window.addEventListener('popstate', function () {
+    location.replace(target);
   });
-  // ===== 校验 =====
-  function setError(input, errEl, show) {
-    input.classList.toggle("invalid", show);
-    errEl.classList.toggle("show", show);
-    return !show;
-  }
-  function validate() {
-    var ok = true;
-    ok = setError(username, userErr, username.value.trim() === "");
-    ok = setError(pwd, pwdErr, pwd.value.trim() === "") && ok;
-    return ok;
-  }
-  username.addEventListener("input", function () { setError(username, userErr, false); });
-  pwd.addEventListener("input", function () { setError(pwd, pwdErr, false); });
-  // ===== 提交 =====
-  form.addEventListener("submit", function (e) {
-    e.preventDefault();
-    if (!validate()) { showToast("请填写账户和密码"); return; }
 
-    // 
-    if (remember.checked) {
-      try { localStorage.setItem("aurora_remembered_user", username.value.trim()); } catch (err) {}
-    } else {
-      try { localStorage.removeItem("aurora_remembered_user"); } catch (err) {}
-    }
-
-    btn.classList.add("loading");
-    btnText.textContent = "";
-    showToast("登录成功·正在加载中");
-
-    // 
-    setTimeout(()=>{
-      window.location.href = "https://dy.czlive.top/";
-    },1200);
-  });
+  location.replace(target);
 })();
 </script>
-</body>
-</html>
