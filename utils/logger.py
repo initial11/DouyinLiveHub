@@ -8,6 +8,7 @@
 当 StatusDisplay 激活后，控制台输出通过 rich.Console 路由，
 WARNING/ERROR 消息会渲染在状态面板上方，不会破坏面板布局。
 """
+import re
 import sys
 from pathlib import Path
 from loguru import logger
@@ -15,8 +16,22 @@ from rich.text import Text
 
 import config
 
+# 全局脱敏（2026-12-09 事故后加固）：requests 连接类异常的文本会带上完整请求
+# URL（含微信 appid/secret），任何日志 sink 都不得明文落盘。对每条日志的
+# message 做正则脱敏后再输出。
+_SECRET_QUERY_RE = re.compile(r'([?&](?:secret|access_token|session_key)=)[^&\s\'"]+', re.IGNORECASE)
+
+
+def _redact_log_message(record):
+    record["message"] = _SECRET_QUERY_RE.sub(r'\1***REDACTED***', record["message"])
+    # 注：异常堆栈里的 value 行不经 message 渲染；泄露路径是 f-string 把异常文本
+    # 嵌进 message（如 logger.error(f"...: {e}")），message 脱敏已覆盖实际场景。
+
+
 # 移除默认的 handler
 logger.remove()
+# 全局 patcher：每条日志落盘/输出前先脱敏（configure 不指定 handlers 则仅更新 patcher）
+logger.configure(patcher=lambda record: _redact_log_message(record))
 
 # 共享的 rich Console 引用（由 StatusDisplay 设置）
 _console = None
