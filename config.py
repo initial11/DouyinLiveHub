@@ -71,7 +71,7 @@ SOCKETIO_ASYNC_MODE = os.getenv('SOCKETIO_ASYNC_MODE', 'threading')
 
 # WS 备连接热切换（2026-12-10）：列表中的房间启用双连接——主连接被抖音网关踢时，
 # 备连接（缓冲模式）无缝接管，消除 30-60 秒数据断档。逗号分隔 live_id。
-WS_STANDBY_LIVE_IDS = [x.strip() for x in os.getenv('WS_STANDBY_LIVE_IDS', '9896719.').split(',') if x.strip()]
+WS_STANDBY_LIVE_IDS = [x.strip() for x in os.getenv('WS_STANDBY_LIVE_IDS', '').split(',') if x.strip()]  # 实证：抖音不接受同房间双连接（60-90s连环踢+事件流迁移），默认禁用
 WS_HEARTBEAT_INTERVAL = int(os.getenv('WS_HEARTBEAT_INTERVAL', '5'))  # WebSocket心跳间隔(秒)
 WS_WATCHDOG_INTERVAL = int(os.getenv('WS_WATCHDOG_INTERVAL', '10'))  # WebSocket看门狗检查间隔(秒)
 WS_CONNECT_TIMEOUT = int(os.getenv('WS_CONNECT_TIMEOUT', '60'))  # WebSocket连接建立超时(秒)
@@ -82,7 +82,7 @@ WS_BUSINESS_SILENCE_TIMEOUT = int(os.getenv('WS_BUSINESS_SILENCE_TIMEOUT', '300'
 # 监控配置
 MONITOR_RECONNECT_INTERVAL = int(os.getenv('MONITOR_RECONNECT_INTERVAL', '30'))  # 重连间隔(秒)
 MONITOR_MAX_RETRIES = int(os.getenv('MONITOR_MAX_RETRIES', '5'))  # 最大重试次数
-MONITOR_RECONNECT_DELAY = int(os.getenv('MONITOR_RECONNECT_DELAY', '30'))  # 重连延迟(秒)
+MONITOR_RECONNECT_DELAY = int(os.getenv('MONITOR_RECONNECT_DELAY', '5'))  # 重连延迟(秒)；原30s是断档主力，缩短后断档~8s
 MONITOR_STATUS_POLL_INTERVAL = int(os.getenv('MONITOR_STATUS_POLL_INTERVAL', '60'))  # 轮询直播状态间隔(秒)
 MONITOR_OFFLINE_END_THRESHOLD = int(os.getenv('MONITOR_OFFLINE_END_THRESHOLD', '3'))  # 连续确认未开播多少次后结束场次
 
