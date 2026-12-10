@@ -68,6 +68,10 @@ else:
 SOCKETIO_LOGGER = os.getenv('SOCKETIO_LOGGER', 'False') == 'True'
 SOCKETIO_ENGINEIO_LOGGER = os.getenv('SOCKETIO_ENGINEIO_LOGGER', 'False') == 'True'
 SOCKETIO_ASYNC_MODE = os.getenv('SOCKETIO_ASYNC_MODE', 'threading')
+
+# WS 备连接热切换（2026-12-10）：列表中的房间启用双连接——主连接被抖音网关踢时，
+# 备连接（缓冲模式）无缝接管，消除 30-60 秒数据断档。逗号分隔 live_id。
+WS_STANDBY_LIVE_IDS = [x.strip() for x in os.getenv('WS_STANDBY_LIVE_IDS', '9896719.').split(',') if x.strip()]
 WS_HEARTBEAT_INTERVAL = int(os.getenv('WS_HEARTBEAT_INTERVAL', '5'))  # WebSocket心跳间隔(秒)
 WS_WATCHDOG_INTERVAL = int(os.getenv('WS_WATCHDOG_INTERVAL', '10'))  # WebSocket看门狗检查间隔(秒)
 WS_CONNECT_TIMEOUT = int(os.getenv('WS_CONNECT_TIMEOUT', '60'))  # WebSocket连接建立超时(秒)

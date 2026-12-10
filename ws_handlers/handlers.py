@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from typing import TYPE_CHECKING
 
 import websocket
@@ -143,6 +144,17 @@ class WebDouyinLiveFetcher:
         self.last_chat_time = None  # 最近一条弹幕时间
         self.last_gift_time = None  # 最近一条礼物时间
 
+        # 备连接热切换（2026-12-10）：主连接被抖音网关踢时零断档接管
+        self._standby = None                    # 备连接内层 fetcher（缓冲模式）
+        self._standby_enabled = False           # room_manager 按房间开启
+        self._raw_buffer = deque(maxlen=2000)   # (recv_ts, 原始帧) 环形缓冲
+        self._death_ts = None                   # 主连接死亡时刻（回放起点）
+        self._promoted = False                  # 备连接是否已转正
+        self._active_is_promoted = False        # 当前活跃连接为转正备连接
+        self._promoted_ws = None                # 转正连接的 WebSocketApp 引用
+        self._promoted_event = threading.Event()
+        self._promoted_closed = threading.Event()
+
         self.log.info(f"初始化WebDouyinLiveFetcher: live_id={live_id}")
 
         # 尝试预加载当前场次数据（在所有实例变量初始化后）
@@ -181,8 +193,9 @@ class WebDouyinLiveFetcher:
         self._fetcher.start()
 
     def stop(self):
-        """停止WebSocket连接"""
+        """停止WebSocket连接（含备连接）"""
         self._fetcher.stop()
+        self.stop_standby()
 
     def update_douyin_cookie(self, douyin_cookie: str, reconnect: bool = False):
         """更新 Cookie，并可断开当前 WebSocket 触发重连。"""
@@ -193,6 +206,129 @@ class WebDouyinLiveFetcher:
             except Exception as e:
                 self.log.debug(f"更新 Cookie 后断开 WebSocket 失败（已忽略）: {e}")
 
+    # ---- 备连接热切换（2026-12-10）----
+    # 主连接被抖音网关踢时零断档接管：备连接以"缓冲模式"常驻（只 ack/心跳/
+    # 原始帧环形缓冲，不处理业务），主连接死亡瞬间由备连接线程回放死亡时刻
+    # 之后的缓冲帧并转正为业务连接。回放起点精确到主连接 on_close 入口，
+    # 死亡前的帧主连接已处理过，天然无重复，无需去重。
+
+    def set_standby_enabled(self, enabled: bool):
+        """room_manager 按房间开关备连接。"""
+        self._standby_enabled = bool(enabled)
+        if enabled:
+            self._ensure_standby()
+
+    def standby_promoted(self) -> bool:
+        return self._promoted
+
+    def wait_promoted(self, timeout: float = 15) -> bool:
+        """主连接死亡后等待备连接转正完成。未启用/超时返回 False（走常规重连）。"""
+        if not self._standby_enabled:
+            return False
+        return self._promoted_event.wait(timeout)
+
+    def wait_promoted_closed(self, timeout: float = 14400) -> bool:
+        """等待转正连接关闭（True=已关闭）。"""
+        return self._promoted_closed.wait(timeout)
+
+    def stop_standby(self):
+        """关闭并清空备连接（wrapper 重建前调用，防连接泄漏）。"""
+        sb = self._standby
+        self._standby = None
+        if sb is not None:
+            try:
+                sb.stop()
+            except Exception:
+                pass
+
+    def _ensure_standby(self):
+        """创建备连接。已存在时不重复创建。"""
+        if self._standby is not None:
+            return
+        try:
+            from crawler import DouyinLiveWebFetcher as _InnerFetcher
+            sb = _InnerFetcher(self.live_id, proxy_enabled=self.proxy_enabled,
+                               proxy_url=self.proxy_url)
+            sb._wsOnOpen = self._standbyOnOpen
+            sb._wsOnMessage = self._standbyOnMessage
+            sb._wsOnError = self._standbyOnError
+            sb._wsOnClose = self._standbyOnClose
+            sb._promote_after = None
+            self._standby = sb
+            self._standby_thread = threading.Thread(
+                target=sb.start, daemon=True, name=f"ws-standby-{self.live_id}")
+            self._standby_thread.start()
+        except Exception as e:
+            self.log.warning(f"备连接启动失败: {e}")
+            self._standby = None
+
+    def _standbyOnOpen(self, ws):
+        """备连接建立：只启动心跳保活，不做任何业务副作用。"""
+        try:
+            self._standby.record_websocket_open()
+        except Exception:
+            pass
+        threading.Thread(target=self._standby._sendHeartbeat, daemon=True).start()
+        self.log.info("备连接已建立（缓冲模式）")
+
+    def _standbyOnError(self, ws, error):
+        self.log.debug(f"备连接错误: {error}")
+
+    def _standbyOnClose(self, ws, *args):
+        if self._active_is_promoted and ws is self._promoted_ws:
+            # 转正连接关闭：通知监控线程进入常规重连流程
+            self._promoted_closed.set()
+            self.log.warning("转正连接已关闭")
+            return
+        # 缓冲模式备连接提前死亡（主连接还活着）：3 秒后重建
+        if self._standby_enabled and not self.monitored_room.shutdown_event.is_set():
+            self.log.warning("备连接断开，3 秒后重建")
+            self._standby = None
+            threading.Thread(target=self._delayed_ensure_standby,
+                             daemon=True, name=f"ws-standby-rebuild-{self.live_id}").start()
+
+    def _delayed_ensure_standby(self):
+        time.sleep(3)
+        self._ensure_standby()
+
+    def _standbyOnMessage(self, ws, message):
+        """备连接消息入口：转正前只 ack+缓冲；收到转正请求后在备线程内
+        回放死亡后的缓冲帧并切全量处理。run_forever 同步调用本方法，
+        回放期间新帧排队在 socket 缓冲，无并发竞争。"""
+        death_ts = getattr(self._standby, '_promote_after', None)
+        if death_ts is not None:
+            buf = list(self._raw_buffer)
+            self._raw_buffer.clear()
+            replayed = 0
+            for ts, frame in buf:
+                if ts >= death_ts:
+                    try:
+                        self._wsOnMessage(ws, frame, skip_ack=True)
+                        replayed += 1
+                    except Exception as e:
+                        self.log.warning(f"备连接回放单帧失败: {e}")
+            self._standby._promote_after = None
+            self._promoted = True
+            self._active_is_promoted = True
+            self._promoted_ws = ws
+            self._promoted_event.set()
+            self.log.info(f"备连接已转正（回放 {replayed} 帧），接管业务")
+            self._ensure_standby()  # 立即补位一条新备连接
+        if self._promoted:
+            self._wsOnMessage(ws, message)
+            return
+        # 缓冲模式：ack 保活 + 原始帧入环形缓冲（不解析业务，防重复计数）
+        try:
+            package = PushFrame().parse(message)
+            response = Response().parse(gzip.decompress(package.payload))
+            if response.need_ack:
+                ack = PushFrame(log_id=package.log_id, payload_type='ack',
+                                payload=response.internal_ext.encode('utf-8')).SerializeToString()
+                ws.send(ack, websocket.ABNF.OPCODE_BINARY)
+        except Exception:
+            pass
+        self._raw_buffer.append((time.time(), message))
+
     def get_room_status(self):
         """获取房间状态"""
         return self._fetcher.get_room_status()
@@ -202,7 +338,7 @@ class WebDouyinLiveFetcher:
         return getattr(self._fetcher, "status_error_message", None)
 
 
-    def _wsOnMessage(self, ws, message):
+    def _wsOnMessage(self, ws, message, skip_ack=False):
         """处理WebSocket消息（重写原有方法）"""
         try:
             self._fetcher.record_websocket_data()
@@ -210,7 +346,7 @@ class WebDouyinLiveFetcher:
             response = Response().parse(gzip.decompress(package.payload))
 
             # 发送ACK确认
-            if response.need_ack:
+            if response.need_ack and not skip_ack:
                 ack = PushFrame(
                     log_id=package.log_id,
                     payload_type='ack',
@@ -1212,6 +1348,10 @@ class WebDouyinLiveFetcher:
         self._fetcher.record_websocket_open()
         threading.Thread(target=self._fetcher._sendHeartbeat, daemon=True).start()
         self.log.success("WebSocket连接已建立")
+        self._death_ts = None
+        # 主连接就绪后启动备连接（缓冲模式，仅 WS_STANDBY_LIVE_IDS 中的房间）
+        if self._standby_enabled:
+            self._ensure_standby()
 
         # 重置计数器（连接成功说明开播了）
         self.monitored_room.reset_offline_counter()
@@ -1721,6 +1861,21 @@ class WebDouyinLiveFetcher:
 
     def _wsOnClose(self, ws, *args):
         """WebSocket连接关闭"""
+        if self._death_ts is None:
+            self._death_ts = time.time()
         self.log.warning("WebSocket连接已关闭")
+        # 主连接死亡 + 备连接在位 → 请求备连接转正（在备连接线程内回放死亡后的缓冲帧）
         # 注意：不在这里增加计数器，因为可能是临时断线
         # 真正的结束逻辑在 MonitoredRoom 的 _monitor_loop 中处理（检测到未开播时）
+        if (not self._promoted and self._standby_enabled
+                and self._standby is not None
+                and not self.monitored_room.shutdown_event.is_set()):
+            try:
+                sb_ws = getattr(self._standby, 'ws', None)
+                alive = sb_ws is not None and getattr(sb_ws, 'connected', False)
+            except Exception:
+                alive = False
+            if alive:
+                self._standby._promote_after = self._death_ts
+                self.log.info(f"主连接死亡，备连接开始转正（回放起点 {self._death_ts:.3f}）")
+                return

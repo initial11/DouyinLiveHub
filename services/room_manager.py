@@ -231,6 +231,12 @@ class MonitoredRoom:
                         self.socketio,
                         self
                     )
+                    # 备连接热切换：WS_STANDBY_LIVE_IDS 中的房间启用
+                    try:
+                        self.fetcher.set_standby_enabled(
+                            self.live_id in config.WS_STANDBY_LIVE_IDS)
+                    except Exception as e:
+                        logger.warning(f"房间 {self.live_id} 备连接开关设置失败: {e}")
 
                     # 记录连接时间
                     self.last_connect_time = get_china_now()
@@ -316,6 +322,22 @@ class MonitoredRoom:
                             # start() 抛异常时也必须 set：否则旧巡检线程泄漏，
                             # 且其 False 判定会 stop 的是新一代 fetcher（误杀健康连接）
                             self._status_watch_stop.set()
+
+                        # 备连接热切换：主连接死亡时若备连接转正成功，
+                        # 等待转正连接关闭（业务由备连接线程处理，零断档），再走常规循环
+                        if self.fetcher.wait_promoted(timeout=15):
+                            logger.info(f"房间 {self.live_id} 备连接已接管业务，等待转正连接关闭")
+                            self.reconnect_count = 0
+                            self.manager.data_service.update_live_room_reconnect(self.live_id, 0)
+                            while not self.shutdown_event.is_set():
+                                if self.fetcher.wait_promoted_closed(timeout=10):
+                                    logger.info(f"房间 {self.live_id} 转正连接已关闭，进入常规重连")
+                                    break
+                        # 新建 fetcher 前关闭旧 wrapper 的备连接，防连接泄漏
+                        try:
+                            self.fetcher.stop_standby()
+                        except Exception:
+                            pass
 
                 except Exception as e:
                     # 如果是停止信号导致的异常，直接退出
