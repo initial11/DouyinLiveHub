@@ -71,7 +71,7 @@ TYPE_NAMES = {
 }
 
 # 每个用户可累计的通知次数（额度）上限。每次「增加次数」授权成功 +1，最多到 MAX_CREDITS。
-MAX_CREDITS = 50
+MAX_CREDITS = 9999
 
 # 「首页主播」固定名单（live_id/抖音号）。
 # 用户开启 only_home_streamers（仅推送首页主播）时，只推送这些账号的事件。
