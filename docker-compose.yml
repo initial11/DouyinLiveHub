@@ -15,6 +15,9 @@ services:
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
     container_name: douyin-live-api
     restart: unless-stopped
+    # 复用现有镜像（带宽慢，重建基础镜像耗时过长）
+    image: douyinlivehub-app:latest
+    command: python app.py
     # 2026-12-09 事故：默认 1024 fd 上限被高并发打爆（Errno 24 Too many open files），
     # 导致登录批量失败。必须调高（来自 c04153d 修复，保留）。
     ulimits:
@@ -97,6 +100,8 @@ services:
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
     container_name: douyin-live-ingest
     restart: unless-stopped
+    image: douyinlivehub-app:latest
+    command: python app.py
     ulimits:
       nofile:
         soft: 65535
