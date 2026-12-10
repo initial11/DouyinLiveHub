@@ -13,7 +13,7 @@ services:
       args:
         PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-python:3.11-slim}
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
-    container_name: douyin-live-monitor
+    container_name: douyin-live-api
     restart: unless-stopped
     # 2026-12-09 事故：默认 1024 fd 上限被高并发打爆（Errno 24 Too many open files），
     # 导致登录批量失败。必须调高（来自 c04153d 修复，保留）。
@@ -50,6 +50,9 @@ services:
       # Socket.IO 配置
       - SOCKETIO_CORS_ALLOWED_ORIGINS=${SOCKETIO_CORS_ALLOWED_ORIGINS:-*}
       - SOCKETIO_ASYNC_MODE=${SOCKETIO_ASYNC_MODE:-threading}
+      # 进程分离（2026-12-10）：api=只做HTTP接口 / ingest=只做采集+推送
+      - RUN_MODE=${API_RUN_MODE:-api}
+      - SOCKETIO_MESSAGE_QUEUE=redis://redis:6379/0
       # 监控配置
       - MONITOR_RECONNECT_INTERVAL=${MONITOR_RECONNECT_INTERVAL:-30}
       - MONITOR_MAX_RETRIES=${MONITOR_MAX_RETRIES:-5}
@@ -81,6 +84,74 @@ services:
     # 如果需要访问宿主机的代理服务
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  # ==================== 采集服务（2026-12-10 进程分离）====================
+  # 礼物/弹幕解析是 CPU 密集：threading 多线程并行采集可跑几万条/分钟；
+  # 与 api 分离后互不抢 CPU（api 专管 HTTP 响应，采集专管入库+推送）
+  ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-python:3.11-slim}
+        UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
+    container_name: douyin-live-ingest
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    environment:
+      - RUN_MODE=ingest
+      - DATABASE_URL=mysql+pymysql://${MYSQL_USER:-douyin}:${MYSQL_PASSWORD:-douyin123}@db:3306/${MYSQL_DATABASE:-douyin_live}?charset=utf8mb4
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-key-in-production}
+      - DEBUG=${DEBUG:-False}
+      - PROXY_ENABLED=${PROXY_ENABLED:-False}
+      - PROXY_HOST=${PROXY_HOST:-host.docker.internal}
+      - PROXY_PORT=${PROXY_PORT:-7890}
+      - PROXY_TYPE=${PROXY_TYPE:-http}
+      - DOUYIN_COOKIE=${DOUYIN_COOKIE:-}
+      - TAI_SECRET_ID=${TAI_SECRET_ID:-}
+      - TAI_SECRET_KEY=${TAI_SECRET_KEY:-}
+      - SOCKETIO_CORS_ALLOWED_ORIGINS=${SOCKETIO_CORS_ALLOWED_ORIGINS:-*}
+      - SOCKETIO_ASYNC_MODE=${SOCKETIO_ASYNC_MODE:-threading}
+      - SOCKETIO_MESSAGE_QUEUE=redis://redis:6379/0
+      - MONITOR_RECONNECT_DELAY=${MONITOR_RECONNECT_DELAY:-30}
+      - MONITOR_MAX_RETRIES=${MONITOR_MAX_RETRIES:-5}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_ROTATION=${LOG_ROTATION:-10 MB}
+      - LOG_RETENTION=${LOG_RETENTION:-14 days}
+      - LOG_COMPRESSION=${LOG_COMPRESSION:-zip}
+    volumes:
+      - .:/app
+      - /app/.venv
+      - ./data:/app/data
+      # 独立日志目录：避免与 api 容器同文件轮转竞争
+      - ./logs-ingest:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - douyin-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ==================== Redis（SocketIO 跨容器事件队列）====================
+  redis:
+    image: redis:7-alpine
+    container_name: douyin-live-redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    networks:
+      - douyin-network
+
 
   # ==================== 数据库服务 ====================
   db:

@@ -35,12 +35,21 @@ app.config['SECRET_KEY'] = config.SECRET_KEY
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=config.AUTH_SESSION_DAYS)
 
 # 创建Socket.IO实例
+# 进程分离（2026-12-10）：RUN_MODE=all(单机默认)/ingest(只采集+推送)/api(只HTTP接口)
+# threading 模式下礼物解析(CPU密集)会饿死HTTP受理线程，分离后各自独占模式：
+#   ingest = 房间监控/调度器/人脸/推送（HTTP 仅内网自检）
+#   api    = 小程序/面板接口（不跑监控，CPU 空闲保证响应）
+RUN_MODE = os.environ.get('RUN_MODE', 'all')
+IS_INGEST = RUN_MODE in ('all', 'ingest')
+
 socketio = SocketIO(
     app,
     cors_allowed_origins=config.SOCKETIO_CORS_ALLOWED_ORIGINS,
     async_mode=config.SOCKETIO_ASYNC_MODE,
     logger=config.SOCKETIO_LOGGER,
-    engineio_logger=config.SOCKETIO_ENGINEIO_LOGGER
+    engineio_logger=config.SOCKETIO_ENGINEIO_LOGGER,
+    # 分离部署时跨进程传递实时事件（面板连 api 容器，事件产生在 ingest 容器）
+    message_queue=os.environ.get('SOCKETIO_MESSAGE_QUEUE') or None
 )
 
 # 初始化服务
@@ -604,7 +613,8 @@ def landing_page():
 # （需要停服时用宿主机 docker restart，不走 Socket.IO）
 
 
-if __name__ == '__main__':
+if IS_INGEST:
+    # ---- 采集模式后台服务：调度器/自动测活/人脸监控（api 模式不启动，保 CPU 给接口）----
     try:
         # 注册 Cookie 健康检查任务（tick 内部自行判断定时/被动触发时机）
         scheduler_service.add_job(
@@ -615,7 +625,7 @@ if __name__ == '__main__':
             name='Cookie健康检查'
         )
 
-        # 启动调度服务
+        # 启动调度服务（含 24 小时房间自动监控）
         scheduler_service.start()
 
         # 启动自动测活：已配置 Cookie 时进程启动后立即探测一次，
@@ -631,8 +641,9 @@ if __name__ == '__main__':
 
         threading.Thread(target=_startup_cookie_probe, daemon=True, name='cookie-health-startup').start()
 
-        # 启动终端状态面板
-        start_status_display()
+        # 启动终端状态面板（仅采集容器；api 容器不刷终端 UI）
+        if RUN_MODE == 'all' or os.environ.get('STATUS_DISPLAY') == '1':
+            start_status_display()
 
         # 启动人脸监控线程（检测陈泽出现在被监控直播间画面中）
         try:
@@ -643,21 +654,27 @@ if __name__ == '__main__':
 
         logger.info("抖音直播监控平台启动中...")
         logger.info(f"数据库: {config.DATABASE_URL}")
+    except Exception as e:
+        logger.error(f"采集后台服务启动失败: {e}")
 
-        # 运行Flask应用
-        socketio.run(
-            app,
-            debug=config.DEBUG,
-            host='0.0.0.0',
-            port=int(os.environ.get('APP_PORT', '7654')),
-            allow_unsafe_werkzeug=True
-        )
-    except KeyboardInterrupt:
-        logger.info("收到中断信号，正在关闭...")
-        stop_status_display()
+# ---- HTTP 服务：所有模式都运行（ingest 的 HTTP 仅内网自检，api 对外服务）----
+logger.info(f"HTTP 服务启动: RUN_MODE={RUN_MODE}")
+try:
+    socketio.run(
+        app,
+        debug=config.DEBUG,
+        host='0.0.0.0',
+        port=int(os.environ.get('APP_PORT', '7654')),
+        allow_unsafe_werkzeug=True
+    )
+except KeyboardInterrupt:
+    logger.info("收到中断信号，正在关闭...")
+    if IS_INGEST:
         room_manager.shutdown()
         scheduler_service.stop()
-        data_service.close_session()
-    finally:
         stop_status_display()
-        logger.info("应用已关闭")
+    data_service.close_session()
+finally:
+    if IS_INGEST:
+        stop_status_display()
+    logger.info("应用已关闭")
