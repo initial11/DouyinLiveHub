@@ -407,7 +407,7 @@ def upsert_subscription(openid, types, only_home_streamers=None, dnd_mode=False,
         if subscribed_ids is not None:
             ids = [str(x) for x in subscribed_ids]
         merged = sorted(set(prev.get('types') or []) | set(t for t in (types or []) if t in TEMPLATE_IDS))
-        store[openid] = {
+        mp_mysql_store.user_upsert_one(openid, {
             'types': merged,
             # 「仅推送陈泽主账号」：请求未显式携带（None）时保留原值（默认 False），
             # 避免首页类型同步等其它上报路径把后台/设置页改过的开关刷回默认
@@ -427,8 +427,7 @@ def upsert_subscription(openid, types, only_home_streamers=None, dnd_mode=False,
             # 保留已累计的通知次数，避免「上报订阅类型」把额度清零
             'credit_count': int(prev.get('credit_count') or 0),
             'updated_at': int(time.time()),
-        }
-        mp_mysql_store.user_upsert_one(openid, store[openid])
+        })
 
 
 def authorize_subscription(openid, platform_result):
@@ -1591,13 +1590,11 @@ def init_mini_program_api(data_service, room_manager):
             if _t:
                 return fail(1, _t)
             with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid)
+                rec = mp_mysql_store.user_get_one(openid)
                 if rec is not None:
                     rec['credit_count'] = 0
                     rec['updated_at'] = int(time.time())
-                    store[openid] = rec
-                    _save_store(store)
+                    mp_mysql_store.user_upsert_one(openid, rec)
             return ok({'credit_count': 0, 'reset': True})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/reset-quota 失败: {e}")
@@ -1709,8 +1706,7 @@ def init_mini_program_api(data_service, room_manager):
             if _t:
                 return fail(1, _t)
             with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid) or {}
+                rec = mp_mysql_store.user_get_one(openid) or {}
                 ids = [str(x) for x in (rec.get('subscribed_ids') or [])]
                 if subscribed and streamer_id not in ids:
                     ids.append(streamer_id)
@@ -1719,8 +1715,7 @@ def init_mini_program_api(data_service, room_manager):
                 rec['subscribed_ids'] = ids
                 rec.setdefault('types', [])
                 rec['updated_at'] = int(time.time())
-                store[openid] = rec
-                _save_store(store)
+                mp_mysql_store.user_upsert_one(openid, rec)
             return ok({'streamer_id': streamer_id, 'subscribed': subscribed, 'subscribed_ids': ids})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/streamer 失败: {e}")
@@ -1733,7 +1728,7 @@ def init_mini_program_api(data_service, room_manager):
         if not openid:
             return fail(1, '缺少 openid')
         with _STORE_LOCK:
-            rec = _load_store().get(openid) or {}
+            rec = mp_mysql_store.user_get_one(openid) or {}
         return ok({'unlocked': bool(rec.get('tool_unlocked'))})
 
     @bp.route('/mini-program/tool/unlock', methods=['POST'])
@@ -1748,12 +1743,10 @@ def init_mini_program_api(data_service, room_manager):
             if _t:
                 return fail(1, _t)
             with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid) or {}
+                rec = mp_mysql_store.user_get_one(openid) or {}
                 rec['tool_unlocked'] = True
                 rec['updated_at'] = int(time.time())
-                store[openid] = rec
-                _save_store(store)
+                mp_mysql_store.user_upsert_one(openid, rec)
             return ok({'unlocked': True})
         except Exception as e:
             logger.error(f"/api/mini-program/tool/unlock 失败: {e}")
