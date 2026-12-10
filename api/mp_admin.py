@@ -118,11 +118,9 @@ def init_mp_admin_api(data_service=None):
     @bp.route('/users/<openid>', methods=['DELETE'])
     def delete_user(openid):
         with _STORE_LOCK:
-            store = _load_store()
-            if openid not in store:
+            if not mp_mysql_store.user_get_one(openid):
                 return fail(1, '用户不存在')
-            del store[openid]
-            _save_store(store)
+            mp_mysql_store.user_delete_one(openid)
         return ok({'deleted': True})
 
     @bp.route('/users/<openid>/test', methods=['POST'])

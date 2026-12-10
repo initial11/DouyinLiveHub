@@ -133,6 +133,16 @@ def user_get_one(openid):
         return _user_rec_from_row(r) if r else None
 
 
+def user_delete_one(openid):
+    """单行删除（2026-12-10）：管理面板删除用户专用（users_save 已 upsert-only）。"""
+    with Session(_engine()) as s:
+        n = s.query(MpUser).filter(MpUser.openid == str(openid)).delete()
+        s.commit()
+    _USERS_CACHE['data'] = None
+    _USERS_CACHE['ts'] = 0.0
+    return n > 0
+
+
 def user_upsert_one(openid, rec):
     """单行 upsert（rec 为完整 rec——由 user_get_one 取出后合并改动而来）。"""
     with Session(_engine()) as s:
