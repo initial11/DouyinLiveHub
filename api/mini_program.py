@@ -1140,32 +1140,15 @@ def init_mini_program_api(data_service, room_manager):
                 return fail(1, '登录状态获取失败，请稍后重试')
         user_token = 'ut_' + uuid.uuid4().hex
         expires_at = int(time.time()) + 30 * 24 * 3600
-        # token 落 store：写接口据此做归属校验（见 _check_token）
-        try:
-            with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid) or {}
-                rec['user_token'] = user_token
-                rec['updated_at'] = int(time.time())
-                store[openid] = rec
-                _save_store(store)
-        except Exception as e:
-            logger.warning(f"user_token 落库失败 openid={openid}: {e}")
+        # token 落库：登录热路径单行 upsert（全表读写在登录风暴下会冻结 HTTP，2026-12-10）
         # 用户昵称（微信 2021 后 getUserProfile 收紧，头像昵称填写能力由前端
         # 头像昵称填写组件收集后随登录上报；不传则不动已存的）
-        nickname = (body.get('nickname') or '').strip()[:30]
-        if nickname:
-            try:
-                with _STORE_LOCK:
-                    store = _load_store()
-                    rec = store.get(openid) or {}
-                    if rec.get('nickname') != nickname:
-                        rec['nickname'] = nickname
-                        rec['updated_at'] = int(time.time())
-                        store[openid] = rec
-                        _save_store(store)
-            except Exception as e:
-                logger.warning(f"昵称登记失败 openid={openid}: {e}")
+        nickname = (body.get('nickname') or '').strip()[:30] or None
+        try:
+            with _STORE_LOCK:
+                mp_mysql_store.user_upsert_login(openid, user_token, nickname)
+        except Exception as e:
+            logger.warning(f"user_token 落库失败 openid={openid}: {e}")
         _TOKEN_INDEX[user_token] = openid
         # openid 不再对外下发；旧版客户端（无签名头）过渡期保留，新版只给 token
         resp = {'userToken': user_token, 'expiresAt': expires_at}

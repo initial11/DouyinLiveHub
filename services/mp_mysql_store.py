@@ -132,6 +132,28 @@ def users_save(store):
         _USERS_CACHE['ts'] = 0.0
 
 
+def user_upsert_login(openid: str, user_token: str, nickname=None):
+    """登录热路径专用（2026-12-10）：单行 get-or-create + 更新。
+
+    背景：get_openid 是最高频接口，旧实现走 load-all(2487行JSON解码) +
+    save-all(2487对象ORM flush) 在登录风暴下把 gevent 循环冻死(504)。
+    单行操作 O(1)，与全量语义的差别仅是不删除其他用户——登录路径本就无删除需求。
+    """
+    with Session(_engine()) as s:
+        row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
+        if row is None:
+            row = MpUser(openid=str(openid))
+            s.add(row)
+        if user_token is not None:
+            row.user_token = str(user_token)
+        if nickname is not None:
+            row.nickname = str(nickname)
+        row.updated_at = int(time.time())
+        s.commit()
+    _USERS_CACHE['data'] = None
+    _USERS_CACHE['ts'] = 0.0
+
+
 
 
 # ---- 推送日志单行操作(O(1),替代整表重建) ----
