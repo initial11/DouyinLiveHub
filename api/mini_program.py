@@ -125,6 +125,9 @@ def get_feature_flags():
 # openid×场次幂等）；后台可给指定用户配置永久免广告（mp_ad_free_users，判定
 # 优先级最高）。其他主播场次零影响。
 AD_UNLOCK_ROOMS = {'9896719.', 'woaihualai666'}  # 陈泽- / 陈泽陈泽
+# 这些场次默认对全部用户解锁贡献榜（不看广告）——2026-12-10 陈泽 1323 场次数据受
+# 当晚故障影响不完整，运营决策直接放开；后续场次如需同策略往集合里加 session_id
+AD_UNLOCK_ALL_SESSION_IDS = {1323}
 
 
 def ad_unlock_enabled():
@@ -152,6 +155,9 @@ def contrib_ad_locked(openid, live_id, session_id):
     if live_id not in AD_UNLOCK_ROOMS:
         return False
     if not ad_unlock_enabled():
+        return False
+    # 指定场次对全部用户默认解锁（运营决策，绕过广告闸）
+    if session_id in AD_UNLOCK_ALL_SESSION_IDS:
         return False
     if not openid:
         return True
