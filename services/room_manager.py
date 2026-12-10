@@ -224,6 +224,12 @@ class MonitoredRoom:
 
         try:
             while not self.shutdown_event.is_set():
+                # 跨容器存活心跳：轮询/重连间隔期间也保持心跳（分离部署配套）
+                try:
+                    from services.room_liveness import touch_room_alive
+                    touch_room_alive(self.live_id)
+                except Exception:
+                    pass
                 try:
                     # 创建新的fetcher实例
                     self.fetcher = WebDouyinLiveFetcher(

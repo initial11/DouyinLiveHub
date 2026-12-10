@@ -204,6 +204,12 @@ class WebDouyinLiveFetcher:
 
     def _wsOnMessage(self, ws, message):
         """处理WebSocket消息（重写原有方法）"""
+        # 跨容器存活心跳：面板按此判定"运行中/启动按钮"（分离部署配套）
+        try:
+            from services.room_liveness import touch_room_alive
+            touch_room_alive(self.live_id)
+        except Exception:
+            pass
         try:
             self._fetcher.record_websocket_data()
             package = PushFrame().parse(message)

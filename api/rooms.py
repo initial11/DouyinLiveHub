@@ -77,6 +77,14 @@ def init_rooms_api(data_service: DataService, room_manager, socketio):
                 is_monitor_alive = False
                 if room.live_id in active_status:
                     is_monitor_alive = active_status[room.live_id]['is_active']
+                if not is_monitor_alive:
+                    # 分离部署（2026-12-10）：监控线程在 ingest 容器，本进程看不到，
+                    # 改查 Redis 心跳（mon_alive:{live_id}，90s TTL）
+                    try:
+                        from services.room_liveness import is_room_alive
+                        is_monitor_alive = is_room_alive(room.live_id)
+                    except Exception:
+                        pass
 
                 # 判断直播状态：基于数据库中是否有进行中的直播场次
                 current_session = data_service.get_current_live_session(room.live_id)
