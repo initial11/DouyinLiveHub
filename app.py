@@ -657,24 +657,29 @@ if IS_INGEST:
     except Exception as e:
         logger.error(f"采集后台服务启动失败: {e}")
 
-# ---- HTTP 服务：所有模式都运行（ingest 的 HTTP 仅内网自检，api 对外服务）----
-logger.info(f"HTTP 服务启动: RUN_MODE={RUN_MODE}")
-try:
-    socketio.run(
-        app,
-        debug=config.DEBUG,
-        host='0.0.0.0',
-        port=int(os.environ.get('APP_PORT', '7654')),
-        allow_unsafe_werkzeug=True
-    )
-except KeyboardInterrupt:
-    logger.info("收到中断信号，正在关闭...")
-    if IS_INGEST:
-        room_manager.shutdown()
-        scheduler_service.stop()
-        stop_status_display()
-    data_service.close_session()
-finally:
-    if IS_INGEST:
-        stop_status_display()
-    logger.info("应用已关闭")
+# ---- HTTP 服务 ----
+# 直启（python app.py / ingest 容器）：socketio.run 自带 HTTP
+# gunicorn（api 容器）：HTTP 由 gunicorn 绑定，导入阶段绝不启动服务（否则 7654 冲突 worker 崩溃）
+if __name__ == '__main__':
+    logger.info(f"HTTP 服务启动(直启): RUN_MODE={RUN_MODE}")
+    try:
+        socketio.run(
+            app,
+            debug=config.DEBUG,
+            host='0.0.0.0',
+            port=int(os.environ.get('APP_PORT', '7654')),
+            allow_unsafe_werkzeug=True
+        )
+    except KeyboardInterrupt:
+        logger.info("收到中断信号，正在关闭...")
+        if IS_INGEST:
+            room_manager.shutdown()
+            scheduler_service.stop()
+            stop_status_display()
+        data_service.close_session()
+    finally:
+        if IS_INGEST:
+            stop_status_display()
+        logger.info("应用已关闭")
+else:
+    logger.info(f"应用模块加载完成(gunicorn 路径): RUN_MODE={RUN_MODE}")
