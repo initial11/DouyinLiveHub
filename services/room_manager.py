@@ -2,6 +2,7 @@
 多房间管理器
 管理所有监控房间的生命周期
 """
+import os
 import threading
 import time
 from datetime import datetime
