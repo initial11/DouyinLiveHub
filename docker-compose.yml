@@ -17,7 +17,8 @@ services:
     restart: unless-stopped
     # 复用现有镜像（带宽慢，重建基础镜像耗时过长）
     image: douyinlivehub-app:latest
-    command: python app.py
+    # api 专职 IO 密集：gevent worker 协程化，杜绝线程爆炸（ingest 容器保持 threading 采集）
+    command: gunicorn -w 1 -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -b 0.0.0.0:7654 --timeout 120 app:app
     # 2026-12-09 事故：默认 1024 fd 上限被高并发打爆（Errno 24 Too many open files），
     # 导致登录批量失败。必须调高（来自 c04153d 修复，保留）。
     ulimits:
@@ -55,6 +56,8 @@ services:
       - SOCKETIO_ASYNC_MODE=${SOCKETIO_ASYNC_MODE:-threading}
       # 进程分离（2026-12-10）：api=只做HTTP接口 / ingest=只做采集+推送
       - RUN_MODE=${API_RUN_MODE:-api}
+      # api 容器专职 IO 密集接口：gevent 模式（与 ingest 的 threading 互不影响）
+      - SOCKETIO_ASYNC_MODE=gevent
       - SOCKETIO_MESSAGE_QUEUE=redis://redis:6379/0
       # 监控配置
       - MONITOR_RECONNECT_INTERVAL=${MONITOR_RECONNECT_INTERVAL:-30}
@@ -186,7 +189,7 @@ services:
       # 09-18 调优：64M 缓冲池致贡献榜查询 30-90s/写卡顿，动态调 512M 后显著缓解
       - --innodb-buffer-pool-size=512M
       - --innodb-redo-log-capacity=512M
-      - --max-connections=40
+      - --max-connections=100
       - --table-open-cache=200
       - --skip-name-resolve
       - --binlog-expire-logs-seconds=259200

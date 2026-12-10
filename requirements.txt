@@ -38,3 +38,5 @@ python-dotenv>=1.0.0
 gevent>=23.9.0
 gevent-websocket>=0.10.1
 PySocks
+gunicorn>=21.2
+gevent-websocket>=0.10
