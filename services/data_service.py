@@ -555,75 +555,106 @@ class DataService:
                                  user_level: int = None,
                                  honor_icon: str = None,
                                  user_sec_uid: str = None) -> UserContribution:
-        """更新用户贡献"""
+        """更新用户贡献（2026-12-10 并发安全版）。
+
+        计数器走原子 SQL 自增（total_score = total_score + N），
+        消除读-改-写竞态导致的静默丢增量；INSERT 撞唯一键（两线程同时
+        首次插入同一用户）自动回退为更新重试一次。
+        """
         session = self.get_session()
-        try:
-            contribution = session.query(UserContribution).filter(
-                and_(
-                    UserContribution.live_id == live_id,
-                    UserContribution.user_id == user_id
-                )
-            ).first()
+        attempt = 0
+        while True:
+            try:
+                contribution = session.query(UserContribution).filter(
+                    and_(
+                        UserContribution.live_id == live_id,
+                        UserContribution.user_id == user_id
+                    )
+                ).first()
 
-            if contribution:
-                contribution.total_score += gift_value
-                contribution.gift_count += gift_count
-                contribution.chat_count += chat_count
-                contribution.like_count += like_count
-                if user_avatar:
-                    contribution.user_avatar = user_avatar
-                contribution.user_name = user_name  # 更新用户名
-                if anchor_name:
-                    contribution.anchor_name = anchor_name  # 更新主播名
-                # 更新用户额外信息（只在有值时更新）
-                if gender is not None and gender > 0:
-                    contribution.gender = gender
-                if follower_count is not None and follower_count > 0:
-                    contribution.follower_count = follower_count
-                if following_count is not None and following_count > 0:
-                    contribution.following_count = following_count
-                if age_range is not None and age_range > 0:
-                    contribution.age_range = age_range
-                if fans_club_level is not None and fans_club_level > 0:
-                    contribution.fans_club_level = fans_club_level
-                if user_level is not None and user_level > 0:
-                    contribution.user_level = user_level
-                if honor_icon:
-                    contribution.honor_icon = honor_icon
-                if user_sec_uid:
-                    contribution.user_sec_uid = user_sec_uid
-                contribution.updated_at = get_china_now()
-            else:
-                contribution = UserContribution(
-                    live_id=live_id,
-                    anchor_name=anchor_name,
-                    user_id=user_id,
-                    user_name=user_name,
-                    total_score=gift_value,
-                    gift_count=gift_count,
-                    chat_count=chat_count,
-                    like_count=like_count,
-                    user_avatar=user_avatar,
-                    gender=gender if gender and gender > 0 else None,
-                    follower_count=follower_count if follower_count and follower_count > 0 else None,
-                    following_count=following_count if following_count and following_count > 0 else None,
-                    age_range=age_range if age_range and age_range > 0 else None,
-                    fans_club_level=fans_club_level if fans_club_level and fans_club_level > 0 else 0,
-                    user_level=user_level if user_level and user_level > 0 else 0,
-                    honor_icon=honor_icon or None,
-                    user_sec_uid=user_sec_uid or None
-                )
-                session.add(contribution)
-
-            session.commit()
-            session.refresh(contribution)
-            return contribution
-        except Exception as e:
-            session.rollback()
-            print(f"更新用户贡献失败: {e}")
-            return None
-        finally:
-            session.close()
+                if contribution:
+                    # 原子自增（数据库侧完成，无读改写竞态）
+                    vals = {
+                        'total_score': UserContribution.total_score + (gift_value or 0),
+                        'gift_count': UserContribution.gift_count + (gift_count or 0),
+                        'chat_count': UserContribution.chat_count + (chat_count or 0),
+                        'like_count': UserContribution.like_count + (like_count or 0),
+                        'user_name': user_name,
+                        'updated_at': get_china_now(),
+                    }
+                    if user_avatar:
+                        vals['user_avatar'] = user_avatar
+                    if anchor_name:
+                        vals['anchor_name'] = anchor_name
+                    # 用户额外信息（只在有值时更新）
+                    if gender is not None and gender > 0:
+                        vals['gender'] = gender
+                    if follower_count is not None and follower_count > 0:
+                        vals['follower_count'] = follower_count
+                    if following_count is not None and following_count > 0:
+                        vals['following_count'] = following_count
+                    if age_range is not None and age_range > 0:
+                        vals['age_range'] = age_range
+                    if fans_club_level is not None and fans_club_level > 0:
+                        vals['fans_club_level'] = fans_club_level
+                    if user_level is not None and user_level > 0:
+                        vals['user_level'] = user_level
+                    if honor_icon:
+                        vals['honor_icon'] = honor_icon
+                    if user_sec_uid:
+                        vals['user_sec_uid'] = user_sec_uid
+                    session.query(UserContribution).filter(
+                        and_(
+                            UserContribution.live_id == live_id,
+                            UserContribution.user_id == user_id
+                        )
+                    ).update(vals, synchronize_session=False)
+                    session.commit()
+                    # 重新取回最新行供调用方使用
+                    contribution = session.query(UserContribution).filter(
+                        and_(
+                            UserContribution.live_id == live_id,
+                            UserContribution.user_id == user_id
+                        )
+                    ).first()
+                    return contribution
+                else:
+                    contribution = UserContribution(
+                        live_id=live_id,
+                        anchor_name=anchor_name,
+                        user_id=user_id,
+                        user_name=user_name,
+                        total_score=gift_value,
+                        gift_count=gift_count,
+                        chat_count=chat_count,
+                        like_count=like_count,
+                        user_avatar=user_avatar,
+                        gender=gender if gender and gender > 0 else None,
+                        follower_count=follower_count if follower_count and follower_count > 0 else None,
+                        following_count=following_count if following_count and following_count > 0 else None,
+                        age_range=age_range if age_range and age_range > 0 else None,
+                        fans_club_level=fans_club_level if fans_club_level and fans_club_level > 0 else 0,
+                        user_level=user_level if user_level and user_level > 0 else 0,
+                        honor_icon=honor_icon or None,
+                        user_sec_uid=user_sec_uid or None
+                    )
+                    session.add(contribution)
+                    session.commit()
+                    session.refresh(contribution)
+                    return contribution
+            except IntegrityError:
+                # 两线程同时首次插入同一用户：回滚后重试（此时行已存在，走原子更新）
+                session.rollback()
+                attempt += 1
+                if attempt >= 2:
+                    session.close()
+                    raise
+            except Exception as e:
+                session.rollback()
+                print(f"更新用户贡献失败: {e}")
+                session.close()
+                return None
+            # IntegrityError 重试：回滚后复用会话继续下一轮（行已存在，走原子更新）
 
     def get_top_contributors(self, live_id: str, limit: int = 100) -> List[UserContribution]:
         """获取贡献榜TOP N"""
