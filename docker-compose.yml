@@ -90,6 +90,7 @@ services:
     # 如果需要访问宿主机的代理服务
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "db:172.20.0.10"
 
   # ==================== 采集服务（2026-12-10 进程分离）====================
   # 礼物/弹幕解析是 CPU 密集：threading 多线程并行采集可跑几万条/分钟；
@@ -150,6 +151,7 @@ services:
       - douyin-network
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "db:172.20.0.10"
 
   # ==================== Redis（SocketIO 跨容器事件队列）====================
   redis:
@@ -200,12 +202,18 @@ services:
       retries: 5
       start_period: 30s
     networks:
-      - douyin-network
+      douyin-network:
+        ipv4_address: 172.20.0.10
 
 # ==================== 网络配置 ====================
+# 固定 db IP：应用容器经 /etc/hosts 直连（extra_hosts），绕过 Docker 内置 DNS——
+# 2026-12-11 00:25 高并发下内置 DNS 解析丢包致 "Temporary failure in name resolution"
 networks:
   douyin-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
 
 # ==================== 数据卷配置 ====================
 volumes:
