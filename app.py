@@ -477,6 +477,11 @@ def auto_start_24h_rooms():
 
 def initialize_once_async():
     """首次普通请求时异步执行初始化，避免页面请求被监控启动阻塞。"""
+    # 进程分离（2026-12-10）：房间监控只属于 ingest 容器。
+    # api 容器若走到这里会把全部 24h 房间再启动一遍 = 双连接（抖音连环踢）+ CPU 饥饿。
+    if not IS_INGEST:
+        return
+
     if scheduler_service.scheduler.running:
         return
 
