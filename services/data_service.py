@@ -28,12 +28,7 @@ class DataService:
             self.database_url,
             echo=config.SQLALCHEMY_ECHO,
             pool_pre_ping=True,
-            pool_recycle=3600,
-            # 并发调优：默认 pool_size=5 / max_overflow=10，200 人并发时请求在池上排队。
-            # 上限须与 docker-compose 的 MySQL max_connections=40 匹配（留余量给监控线程）。
-            pool_size=15,
-            max_overflow=15,   # 峰值最多 15+15=30 连接 < 40
-            pool_timeout=10,   # 池满时最多等 10s，快速失败而非长时间挂起
+            pool_recycle=3600
         )
         self.SessionLocal = sessionmaker(
             autocommit=False,

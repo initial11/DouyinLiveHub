@@ -58,20 +58,10 @@ PROXY_PORT = int(os.getenv('PROXY_PORT', '7890'))  # 代理端口
 PROXY_TYPE = os.getenv('PROXY_TYPE', 'http')  # 代理类型: http, socks5
 
 # WebSocket配置
-# cors_allowed_origins 传字符串会被 Flask-SocketIO 当正则处理——多域名用逗号拼接后
-# 永远匹配不上（2026-12-09 WS 全拒事故）。这里统一解析为列表（'*' 保留原样=放行所有）。
-_SOCKETIO_CORS_RAW = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS', '*')
-if _SOCKETIO_CORS_RAW == '*':
-    SOCKETIO_CORS_ALLOWED_ORIGINS = '*'
-else:
-    SOCKETIO_CORS_ALLOWED_ORIGINS = [x.strip() for x in _SOCKETIO_CORS_RAW.split(',') if x.strip()]
+SOCKETIO_CORS_ALLOWED_ORIGINS = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS', '*')
 SOCKETIO_LOGGER = os.getenv('SOCKETIO_LOGGER', 'False') == 'True'
 SOCKETIO_ENGINEIO_LOGGER = os.getenv('SOCKETIO_ENGINEIO_LOGGER', 'False') == 'True'
 SOCKETIO_ASYNC_MODE = os.getenv('SOCKETIO_ASYNC_MODE', 'threading')
-
-# WS 备连接热切换（2026-12-10）：列表中的房间启用双连接——主连接被抖音网关踢时，
-# 备连接（缓冲模式）无缝接管，消除 30-60 秒数据断档。逗号分隔 live_id。
-WS_STANDBY_LIVE_IDS = [x.strip() for x in os.getenv('WS_STANDBY_LIVE_IDS', '').split(',') if x.strip()]  # 实证：抖音不接受同房间双连接（60-90s连环踢+事件流迁移），默认禁用
 WS_HEARTBEAT_INTERVAL = int(os.getenv('WS_HEARTBEAT_INTERVAL', '5'))  # WebSocket心跳间隔(秒)
 WS_WATCHDOG_INTERVAL = int(os.getenv('WS_WATCHDOG_INTERVAL', '10'))  # WebSocket看门狗检查间隔(秒)
 WS_CONNECT_TIMEOUT = int(os.getenv('WS_CONNECT_TIMEOUT', '60'))  # WebSocket连接建立超时(秒)
@@ -82,7 +72,7 @@ WS_BUSINESS_SILENCE_TIMEOUT = int(os.getenv('WS_BUSINESS_SILENCE_TIMEOUT', '300'
 # 监控配置
 MONITOR_RECONNECT_INTERVAL = int(os.getenv('MONITOR_RECONNECT_INTERVAL', '30'))  # 重连间隔(秒)
 MONITOR_MAX_RETRIES = int(os.getenv('MONITOR_MAX_RETRIES', '5'))  # 最大重试次数
-MONITOR_RECONNECT_DELAY = int(os.getenv('MONITOR_RECONNECT_DELAY', '5'))  # 重连延迟(秒)；原30s是断档主力，缩短后断档~8s
+MONITOR_RECONNECT_DELAY = int(os.getenv('MONITOR_RECONNECT_DELAY', '30'))  # 重连延迟(秒)
 MONITOR_STATUS_POLL_INTERVAL = int(os.getenv('MONITOR_STATUS_POLL_INTERVAL', '60'))  # 轮询直播状态间隔(秒)
 MONITOR_OFFLINE_END_THRESHOLD = int(os.getenv('MONITOR_OFFLINE_END_THRESHOLD', '3'))  # 连续确认未开播多少次后结束场次
 

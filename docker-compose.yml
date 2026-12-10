@@ -15,17 +15,6 @@ services:
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
     container_name: douyin-live-monitor
     restart: unless-stopped
-    # 2026-12-09 事故：默认 1024 fd 上限被高并发打爆（Errno 24 Too many open files），
-    # 导致登录批量失败。gevent 协程每连接占 1 个 fd，必须调高。
-    ulimits:
-      nofile:
-        soft: 65535
-        hard: 65535
-    # 生产启动：gunicorn + gevent 协程 worker（覆盖镜像内 CMD，免重建镜像即可生效）
-    # worker 数保持 1：SocketIO 多进程需配 message queue（Redis），当前 2G 内存机器不上
-    # worker 类必须用 gevent-websocket 自带的 GeventWebSocketWorker——普通 gevent worker
-    # 不注入 ws.handler environ，WebSocket 升级会 500（engineio 直接 raise）
-    command: gunicorn -w 1 -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -b 0.0.0.0:7654 --timeout 120 app:app
     logging:
       driver: json-file
       options:

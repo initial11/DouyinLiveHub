@@ -392,8 +392,8 @@
                                                         <span class="clip user-link"
                                                              @click="openUserMessagesModal(contributor.user_id, contributor.nickname || contributor.user_id, { live_id: contributor.live_id })"
                                                              v-text="contributor.nickname || contributor.user_id"></span>
-                                                        <img v-if="contributor.user_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + contributor.user_level + '.png~tplv-obj.image'" class="lvl-icon">
-                                                        <img v-if="contributor.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + contributor.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                                        <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" class="lvl-icon">
+                                                        <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" class="lvl-icon">
                                                     </div>
                                                 </div>
                                             </td>
@@ -426,7 +426,7 @@
                                             <td class="td-r num text-muted" v-text="formatNumber(liker.gift_count)"></td>
                                             <td class="td-r num bold text-danger" v-text="formatNumber(liker.like_count)"></td>
                                             <td class="td-r">
-                                                <img v-if="liker.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + liker.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                                <img v-if="liker.fans_club_level" :src="'/fansclub_img/fansclub_' + liker.fans_club_level + '.png'" class="lvl-icon">
                                                 <span v-else class="text-faint fs-12">-</span>
                                             </td>
                                         </tr>
@@ -586,8 +586,8 @@
                             <div v-else>
                                 <div v-for="chat in sessionDetailChats" :key="chat.id" class="user-message-card user-chat-card mb-2">
                                     <div class="flex items-center gap-2 flex-wrap">
-                                        <img v-if="chat.user_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + chat.user_level + '.png~tplv-obj.image'" class="lvl-icon">
-                                        <img v-if="chat.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + chat.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                        <img v-if="chat.user_level" :src="'/level_img/level_' + chat.user_level + '.png'" class="lvl-icon">
+                                        <img v-if="chat.fans_club_level" :src="'/fansclub_img/fansclub_' + chat.fans_club_level + '.png'" class="lvl-icon">
                                         <span class="user-link fs-13"
                                               @click="openUserMessagesModal(chat.user_id, chat.nickname || chat.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                               v-text="chat.nickname || chat.user_id"></span>
@@ -622,8 +622,8 @@
                                 <div v-for="gift in sessionDetailGifts" :key="gift.id" class="user-message-card user-gift-card mb-2">
                                     <div class="flex items-center justify-between gap-2 flex-wrap">
                                         <div class="flex items-center gap-2">
-                                            <img v-if="gift.user_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + gift.user_level + '.png~tplv-obj.image'" class="lvl-icon">
-                                            <img v-if="gift.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + gift.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                            <img v-if="gift.user_level" :src="'/level_img/level_' + gift.user_level + '.png'" class="lvl-icon">
+                                            <img v-if="gift.fans_club_level" :src="'/fansclub_img/fansclub_' + gift.fans_club_level + '.png'" class="lvl-icon">
                                             <span class="user-link fs-13"
                                                   @click="openUserMessagesModal(gift.user_id, gift.nickname || gift.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                                   v-text="gift.nickname || gift.user_id"></span>
@@ -680,8 +680,8 @@
                                                 <span class="user-link fs-13"
                                                       @click="openUserMessagesModal(contributor.user_id, contributor.nickname || contributor.user_id, { session_id: sessionDetail.id, live_id: selectedRoomId })"
                                                       v-text="contributor.nickname || contributor.user_id"></span>
-                                                <img v-if="contributor.user_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + contributor.user_level + '.png~tplv-obj.image'" class="lvl-icon">
-                                                <img v-if="contributor.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + contributor.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                                <img v-if="contributor.user_level" :src="'/level_img/level_' + contributor.user_level + '.png'" class="lvl-icon">
+                                                <img v-if="contributor.fans_club_level" :src="'/fansclub_img/fansclub_' + contributor.fans_club_level + '.png'" class="lvl-icon">
                                             </div>
                                         </td>
                                         <td class="td-r num" v-text="contributor.gift_count || 0"></td>
@@ -708,8 +708,8 @@
                             <div class="min-w-0">
                                 <h3 class="bold flex items-center gap-2" style="font-size:17px;margin:0;">
                                     <span class="clip" v-text="userMessagesData.user.nickname || userMessagesData.user.user_id"></span>
-                                    <img v-if="userMessagesData.user.level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + userMessagesData.user.level + '.png~tplv-obj.image'" style="height:19px;">
-                                    <img v-if="userMessagesData.user.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + userMessagesData.user.fans_club_level + '_xmp.png~tplv-obj.image'" style="height:19px;">
+                                    <img v-if="userMessagesData.user.level" :src="'/level_img/level_' + userMessagesData.user.level + '.png'" style="height:19px;">
+                                    <img v-if="userMessagesData.user.fans_club_level" :src="'/fansclub_img/fansclub_' + userMessagesData.user.fans_club_level + '.png'" style="height:19px;">
                                 </h3>
                                 <div v-if="userMessagesData.user.gender || userMessagesData.user.follower_count || userMessagesData.user.following_count || userMessagesData.user.age_range"
                                      class="fs-12 mt-1" style="color:rgba(255,255,255,.82);">
@@ -770,8 +770,8 @@
                              :class="['user-message-card', msg.type === 'gift' ? 'user-gift-card' : 'user-chat-card']">
                             <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
                                 <div class="flex items-center gap-2 min-w-0">
-                                    <img v-if="msg.user_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_' + msg.user_level + '.png~tplv-obj.image'" class="lvl-icon">
-                                    <img v-if="msg.fans_club_level" :src="'https://p11-webcast.douyinpic.com/img/webcast/fansclub_new_advanced_badge_' + msg.fans_club_level + '_xmp.png~tplv-obj.image'" class="lvl-icon">
+                                    <img v-if="msg.user_level" :src="'/level_img/level_' + msg.user_level + '.png'" class="lvl-icon">
+                                    <img v-if="msg.fans_club_level" :src="'/fansclub_img/fansclub_' + msg.fans_club_level + '.png'" class="lvl-icon">
                                     <span class="bold text-accent fs-13" v-text="msg.nickname || msg.user_id"></span>
                                     <span v-if="!userMessagesQuery.live_id && msg.live_id" class="chip" v-text="msg.anchor_name || msg.live_id"></span>
                                 </div>

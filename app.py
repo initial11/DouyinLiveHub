@@ -3,14 +3,12 @@
 支持多直播间24小时监控、数据持久化存储
 """
 import os
-import re
 import secrets
 import threading
-import requests
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
-from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect, url_for, make_response
+from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect, url_for
 from flask_socketio import SocketIO, emit, join_room
 from sqlalchemy import inspect as sa_inspect, text
 
@@ -201,61 +199,15 @@ def healthz():
 
 
 # 静态文件路由
-# 等级图标/粉丝团徽章走抖音官方图床（2026-12-09）。两种客户端两条路：
-# - Web 面板/新版小程序：前端直接拼官方 URL，直连抖音 CDN，不经服务器；
-# - 老版小程序：仍请求本路由。实测微信 <image> 不跟随 302 跨域重定向
-#   （会把重定向 HTML 当图片体导致图标裂图），所以本路由改为「代取字节」：
-#   从官方图床取图回 200 + 图片字节，带 1 天缓存头让 EdgeOne/浏览器边缘缓存，
-#   每个图标每天最多回源一次。官方图床无灰色徽章变体，_gray 与未知文件回落本地。
-_DOUYINPIC_BASE = 'https://p11-webcast.douyinpic.com/img/webcast'
-_LEVEL_OFFICIAL_URL = _DOUYINPIC_BASE + '/new_user_grade_level_v1_{level}.png~tplv-obj.image'
-_FANSCLUB_OFFICIAL_URL = _DOUYINPIC_BASE + '/fansclub_new_advanced_badge_{level}_xmp.png~tplv-obj.image'
-_LEVEL_FILENAME_RE = re.compile(r'^level_(\d{1,3})\.png$')
-_FANSCLUB_FILENAME_RE = re.compile(r'^fansclub_(\d{1,3})\.png$')
-# douyinpic 带 Referer 防盗链，代理取图需带抖音站内 Referer（同 /mini-program/img 代理）
-_OFFICIAL_FETCH_HEADERS = {
-    'Referer': 'https://www.douyin.com/',
-    'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                   '(KHTML, like Gecko) Chrome/120.0 Safari/537.36'),
-}
-
-
-def _serve_official_or_local(url_pattern, match, min_level, max_level, local_dir, filename):
-    """合法等级范围：代理官方图床字节（1 天缓存头）；失败/超范围/灰色：回落本地文件。"""
-    level = int(match.group(1))
-    if min_level <= level <= max_level:
-        try:
-            r = requests.get(url_pattern.format(level=level),
-                             headers=_OFFICIAL_FETCH_HEADERS, timeout=8)
-            # 校验 PNG 魔数，防官方改版后回 HTML 错误页当图片下发
-            if r.status_code == 200 and r.content[:4] == b'\x89PNG':
-                resp = make_response(r.content)
-                resp.headers['Content-Type'] = 'image/png'
-                resp.headers['Cache-Control'] = 'public, max-age=86400'
-                return resp
-            logger.warning(f'官方图床返回异常 status={r.status_code} file={filename}，回落本地')
-        except Exception as e:
-            logger.warning(f'代理官方图床失败 file={filename}: {e}，回落本地')
-    return send_from_directory(local_dir, filename)
-
-
 @app.route('/level_img/<path:filename>')
 def serve_level_img(filename):
-    """等级图标：官方图床代取，本地兜底"""
-    m = _LEVEL_FILENAME_RE.match(filename)
-    if m:
-        return _serve_official_or_local(_LEVEL_OFFICIAL_URL, m, 1, 75,
-                                        'data/level_img', filename)
+    """提供等级图标静态文件"""
     return send_from_directory('data/level_img', filename)
 
 
 @app.route('/fansclub_img/<path:filename>')
 def serve_fansclub_img(filename):
-    """粉丝团徽章：官方图床代取（_gray 变体无官方地址，走本地）"""
-    m = _FANSCLUB_FILENAME_RE.match(filename)
-    if m:
-        return _serve_official_or_local(_FANSCLUB_OFFICIAL_URL, m, 1, 20,
-                                        'data/fansclub_img', filename)
+    """提供粉丝团等级图标静态文件"""
     return send_from_directory('data/fansclub_img', filename)
 
 
@@ -528,53 +480,6 @@ def fansclub_cors(resp):
     return resp
 
 
-# ==================== 带宽优化（3Mbps 小水管关键改动） ====================
-# 200 人并发时 3Mbps（≈375KB/s 总出口）是第一瓶颈，gzip 可把 JSON/HTML 体积压到 1/5~1/10。
-GZIP_MIN_SIZE = 500          # 小于 500B 的响应不值得压（CPU 换不来带宽）
-GZIP_TYPES = {'application/json', 'text/html', 'text/css', 'application/javascript',
-              'text/plain', 'image/svg+xml'}
-STATIC_CACHE_LONG = 'public, max-age=604800'   # 等级/粉丝团图标基本不变，缓存 7 天
-STATIC_CACHE_SHORT = 'public, max-age=3600'    # 常规静态资源缓存 1 小时
-
-import gzip as _gzip
-
-
-@app.after_request
-def compress_and_cache(resp):
-    """响应 gzip 压缩 + 静态资源缓存头。跳过流式响应与已压缩内容。"""
-    try:
-        ctype = (resp.content_type or '').split(';')[0].strip().lower()
-        # 客户端不支持 gzip 就不压
-        accept_encoding = request.headers.get('Accept-Encoding', '')
-        if 'gzip' not in accept_encoding.lower():
-            return resp
-        # 已有 Content-Encoding / 状态码不适合压缩 / 类型不匹配则跳过
-        if (resp.headers.get('Content-Encoding')
-                or resp.status_code not in (200, 304)
-                or resp.direct_passthrough
-                or ctype not in GZIP_TYPES):
-            return resp
-
-        if resp.status_code == 200:
-            body = b''.join(resp.response)
-            if len(body) >= GZIP_MIN_SIZE:
-                compressed = _gzip.compress(body, compresslevel=5)  # 5 是速度/压缩比平衡点
-                if len(compressed) < len(body):
-                    resp.set_data(compressed)
-                    resp.headers['Content-Encoding'] = 'gzip'
-                    resp.headers['Content-Length'] = str(len(compressed))
-                    resp.headers['Vary'] = 'Accept-Encoding'
-
-        # 静态资源缓存头：200 人重复加载同一批图标/页面时直接命中浏览器缓存，不耗出口带宽
-        if request.path.startswith('/static/') or request.path in ('/favicon.ico',):
-            resp.headers['Cache-Control'] = STATIC_CACHE_SHORT
-        elif request.path.startswith(('/level_img/', '/fansclub_img/')):
-            resp.headers['Cache-Control'] = STATIC_CACHE_LONG
-    except Exception as _e:
-        logger.warning(f"gzip/缓存头处理失败: {_e}")
-    return resp
-
-
 @app.before_request
 def initialize():
     """每个请求前检查初始化并执行登录保护。"""
@@ -619,20 +524,7 @@ def landing_page():
 # （需要停服时用宿主机 docker restart，不走 Socket.IO）
 
 
-_background_services_started = False
-
-
-def _start_background_services():
-    """启动定时任务与后台线程。
-
-    gunicorn 以 `gunicorn app:app` 模块导入方式加载，不会执行 __main__ 块；
-    该函数改为模块级调用，保证 python app.py 直跑与 gunicorn 两种启动方式下
-    调度器/Cookie 探测/人脸监控/终端面板都照常启动。幂等，防重复启动。
-    """
-    global _background_services_started
-    if _background_services_started:
-        return
-    _background_services_started = True
+if __name__ == '__main__':
     try:
         # 注册 Cookie 健康检查任务（tick 内部自行判断定时/被动触发时机）
         scheduler_service.add_job(
@@ -671,16 +563,7 @@ def _start_background_services():
 
         logger.info("抖音直播监控平台启动中...")
         logger.info(f"数据库: {config.DATABASE_URL}")
-    except Exception:
-        logger.exception("后台服务启动失败")
 
-
-# 模块级启动后台服务（gunicorn 导入路径与 python app.py 直跑路径都会经过这里）
-_start_background_services()
-
-
-if __name__ == '__main__':
-    try:
         # 运行Flask应用
         socketio.run(
             app,

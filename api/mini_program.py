@@ -33,18 +33,8 @@ from models.database import (
 )
 from services import mp_mysql_store
 from utils.logger import get_logger
-from utils.ttl_cache import TTLCache
 
 logger = get_logger("api_mini_program")
-
-# 热点接口共享数据缓存：200 人并发请求的是同一份数据，没必要每请求都打 MySQL。
-# targets 只与 DB 状态有关，与用户无关；history 按 (live_id, offset) 分片缓存。
-_shared_targets_cache = TTLCache(maxsize=64)
-_history_cache = TTLCache(maxsize=256)
-# 单场战报聚合缓存（key=场次ID）：贡献榜页 30s 轮询是最大热区，
-# DB 聚合（礼物汇总/榜单排序）是主要开销，与用户无关的部分按场次共享；
-# 广告闸（contrib_locked/ranking 摘除）与用户相关，必须在缓存外按请求单独算。
-_session_report_cache = TTLCache(maxsize=512)
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +175,7 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
             'time3': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},     # 开播时间
         }
     # 人脸检测（4oYZ 模板）：任务名对齐连麦的【】格式，描述=目标＞命中直播间
-    title = '【人脸通知】' if etype == 'face' else ('【连麦通知】' if etype == 'mic' else TYPE_NAMES.get(etype, '提醒') + '提醒')
+    title = '【人脸匹配】陈泽出现' if etype == 'face' else ('检测到连麦啦！' if etype == 'mic' else TYPE_NAMES.get(etype, '提醒') + '提醒')
     desc = ('陈泽＞' + (streamer_name or '主播')) if etype == 'face' else (streamer_name or '主播')
     return {
         'thing2': {'value': title[:20]},
@@ -204,16 +194,11 @@ def _wechat_access_token():
     with _ACCESS_TOKEN_LOCK:
         if _ACCESS_TOKEN_CACHE['token'] and time.time() < _ACCESS_TOKEN_CACHE['expires_at'] - 60:
             return _ACCESS_TOKEN_CACHE['token']
-    try:
-        r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
-            'grant_type': 'client_credential',
-            'appid': WX_APPID,
-            'secret': WX_SECRET,
-        }, timeout=10)
-    except requests.RequestException:
-        # 同 exchange_openid：连接异常文本含 secret，不得下发或明文入库
-        logger.error('获取 access_token 连接失败（微信接口不可达）')
-        raise RuntimeError('微信接口连接失败，请稍后重试')
+    r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
+        'grant_type': 'client_credential',
+        'appid': WX_APPID,
+        'secret': WX_SECRET,
+    }, timeout=10)
     data = r.json()
     token = data.get('access_token')
     if not token:
@@ -228,18 +213,12 @@ def exchange_openid(code):
     """wx.login 的 code 换真实 openid（code2session）。"""
     if not WX_APPID or not WX_SECRET:
         raise RuntimeError('未配置 WX_APPID/WX_SECRET')
-    try:
-        r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
-            'appid': WX_APPID,
-            'secret': WX_SECRET,
-            'js_code': code,
-            'grant_type': 'authorization_code',
-        }, timeout=10)
-    except requests.RequestException:
-        # requests 连接异常的文本含完整 URL（带 appid/secret），绝不能下发或明文入库。
-        # 明细只打服务端日志（logger 全局有 secret= 脱敏）。
-        logger.error('code2session 连接失败（微信接口不可达）')
-        raise RuntimeError('微信接口连接失败，请稍后重试')
+    r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
+        'appid': WX_APPID,
+        'secret': WX_SECRET,
+        'js_code': code,
+        'grant_type': 'authorization_code',
+    }, timeout=10)
     data = r.json()
     openid = data.get('openid')
     if not openid:
@@ -1137,7 +1116,7 @@ def init_mini_program_api(data_service, room_manager):
                 openid = exchange_openid(code)
             except Exception as e:
                 logger.error(f"code2session 失败: {e}")
-                return fail(1, '登录状态获取失败，请稍后重试')
+                return fail(1, f'openid 换取失败: {e}')
         user_token = 'ut_' + uuid.uuid4().hex
         expires_at = int(time.time()) + 30 * 24 * 3600
         # token 落 store：写接口据此做归属校验（见 _check_token）
@@ -1266,33 +1245,23 @@ def init_mini_program_api(data_service, room_manager):
 
         传 ?openid= 时，notify_count 返回该用户累计的通知次数（额度）；
         不传时返回全局订阅用户数（兼容旧调用）。
-
-        并发优化：targets/live_count 为全体用户共享数据，走 5s TTL 缓存，
-        高并发时 DB 查询从每请求一次降为每 5 秒一次。
         """
         try:
-            def _build_shared():
-                rooms = data_service.list_live_rooms() or []
-                targets = []
-                live_count = 0
-                for room in rooms:
-                    if getattr(room, 'archived_at', None) or room.status == 'archived':
-                        continue
-                    if getattr(room, 'hidden', False):
-                        continue
-                    cur = data_service.get_current_live_session(room.live_id)
-                    item = build_streamer_item(data_service, room_manager, room, cur)
-                    if item['live_state'] == 1:
-                        live_count += 1
-                    targets.append(item)
-                # 按权重/名称排序：在播优先，其次按名称（排序必须在缓存前完成，
-                # 缓存对象禁止原地修改，否则会污染其他请求的数据）
-                targets.sort(key=lambda x: (-x['live_state'], x['name'] or ''))
-                return {'targets': targets, 'live_count': live_count}
-
-            shared = _shared_targets_cache.get_or_set('targets', 5.0, _build_shared)
-            targets = shared['targets']
-            live_count = shared['live_count']
+            rooms = data_service.list_live_rooms() or []
+            targets = []
+            live_count = 0
+            for room in rooms:
+                if getattr(room, 'archived_at', None) or room.status == 'archived':
+                    continue
+                if getattr(room, 'hidden', False):
+                    continue
+                cur = data_service.get_current_live_session(room.live_id)
+                item = build_streamer_item(data_service, room_manager, room, cur)
+                if item['live_state'] == 1:
+                    live_count += 1
+                targets.append(item)
+            # 按权重/名称排序：在播优先，其次按名称
+            targets.sort(key=lambda x: (-x['live_state'], x['name'] or ''))
             openid = (request.args.get('openid') or '').strip()
             return ok({
                 'targets': targets,
@@ -1306,56 +1275,46 @@ def init_mini_program_api(data_service, room_manager):
 
     @bp.route('/history', methods=['GET'])
     def history():
-        """直播回放列表（历史场次）。query: type / v / offset。
-
-        并发优化：回放列表对全体用户是同一份数据，按 (live_id, offset)
-        走 15s TTL 缓存，避免每次分页请求都重查 200 场次并逐条解析主播 ID。
-        """
+        """直播回放列表（历史场次）。query: type / v / offset。"""
         try:
             offset = int(request.args.get('offset', 0) or 0)
             live_id = request.args.get('live_id') or request.args.get('streamer_id')
+            sessions = data_service.get_live_sessions(
+                live_id=live_id, status='ended', limit=200
+            ) or []
+            sessions.sort(key=lambda s: s.start_time or get_china_now(), reverse=True)
 
-            def _build_page():
-                sessions = data_service.get_live_sessions(
-                    live_id=live_id, status='ended', limit=200
-                ) or []
-                sessions.sort(key=lambda s: s.start_time or get_china_now(), reverse=True)
-
-                items = []
-                for s in sessions[offset:offset + 50]:
-                    items.append({
-                        'live_id': s.live_id,
-                        'session_id': s.id,
-                        'streamer_id': _resolve_anchor_id(data_service, s.live_id),
-                        'streamer': s.anchor_name or '',
-                        'title': (s.anchor_name or '') + ' 直播回放',
-                        'cover': None,
-                        'desc': None,
-                        'type': 0,
-                        'started_at': _iso(s.start_time),
-                        'ended_at': _iso(s.end_time),
-                        'delivery_succeeded': s.status == 'ended',
-                        'delivery_failed': False,
-                        'delivery_partial': False,
-                        'delivery_cancelled': False,
-                        'total_income': float(s.total_income or 0),
-                        'peak_viewer_count': s.peak_viewer_count or 0,
-                        'urls': [],
-                        'ids': [],
-                    })
-                # 礼物采集开关：直播中实时数据入口文案需要（关闭且非首页账号时为 true）
-                try:
-                    from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
-                    # 各房间按自己的开关：首页三账号看独立开关，其它房间看总开关
-                    _off = (not _gc_home_enabled()) if live_id in HOME_STREAMER_IDS else (not _gc_enabled())
-                    gc_off = bool(live_id) and _off
-                except Exception:
-                    gc_off = False
-                return {'items': items, 'total': len(sessions), 'gc_off': gc_off}
-
-            page = _history_cache.get_or_set((str(live_id or ''), offset), 15.0, _build_page)
-            return ok({'list': page['items'], 'total': page['total'],
-                       'has_more': (offset + 50) < page['total'], 'gift_collect_off': page['gc_off']})
+            items = []
+            for s in sessions[offset:offset + 50]:
+                items.append({
+                    'live_id': s.live_id,
+                    'session_id': s.id,
+                    'streamer_id': _resolve_anchor_id(data_service, s.live_id),
+                    'streamer': s.anchor_name or '',
+                    'title': (s.anchor_name or '') + ' 直播回放',
+                    'cover': None,
+                    'desc': None,
+                    'type': 0,
+                    'started_at': _iso(s.start_time),
+                    'ended_at': _iso(s.end_time),
+                    'delivery_succeeded': s.status == 'ended',
+                    'delivery_failed': False,
+                    'delivery_partial': False,
+                    'delivery_cancelled': False,
+                    'total_income': float(s.total_income or 0),
+                    'peak_viewer_count': s.peak_viewer_count or 0,
+                    'urls': [],
+                    'ids': [],
+                })
+            # 礼物采集开关：直播中实时数据入口文案需要（关闭且非首页账号时为 true）
+            try:
+                from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
+                # 各房间按自己的开关：首页三账号看独立开关，其它房间看总开关
+                _off = (not _gc_home_enabled()) if live_id in HOME_STREAMER_IDS else (not _gc_enabled())
+                gc_off = bool(live_id) and _off
+            except Exception:
+                gc_off = False
+            return ok({'list': items, 'total': len(sessions), 'has_more': (offset + 50) < len(sessions), 'gift_collect_off': gc_off})
         except Exception as e:
             logger.error(f"/api/history 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
@@ -1387,17 +1346,8 @@ def init_mini_program_api(data_service, room_manager):
             if not session_obj:
                 return fail(1, '未找到直播场次')
 
-            # 战报聚合走 5s TTL 缓存：同场次 5 秒内所有请求共享一次 DB 聚合。
-            # 缓存值视为只读；下面 gift_collect_off/contrib_locked/ranking 都在浅拷贝上改，
-            # 不会污染其他请求看到的数据。
-            def _build_report():
-                _room = data_service.get_live_room(session_obj.live_id)
-                return build_session_report(data_service, session_obj, _room)
-
-            _cache_key = int(session_obj.id)
-            _cache_hit = _session_report_cache.get(_cache_key) is not None
-            cached = _session_report_cache.get_or_set(_cache_key, 5.0, _build_report)
-            report = dict(cached)
+            room = data_service.get_live_room(session_obj.live_id)
+            report = build_session_report(data_service, session_obj, room)
             # 礼物采集开关：关闭且非首页账号时，贡献榜空态提示改「后端采集账号异常」
             try:
                 from services.gift_collect import enabled as _gc_enabled, home_enabled as _gc_home_enabled
@@ -1405,9 +1355,7 @@ def init_mini_program_api(data_service, room_manager):
                 report['gift_collect_off'] = (not _gc_home_enabled()) if session_obj.live_id in HOME_STREAMER_IDS else (not _gc_enabled())
             except Exception:
                 report['gift_collect_off'] = False
-            # 贡献榜广告解锁：锁定时不下发榜单数据（防抓包绕过），统计/排序逻辑零改动。
-            # 闸门判定极便宜（两次 kv 查询），每次实时算，不受缓存窗口影响——
-            # 刚解锁的用户下一次请求立刻能拿到榜单。
+            # 贡献榜广告解锁：锁定时不下发榜单数据（防抓包绕过），统计/排序逻辑零改动
             try:
                 locked = contrib_ad_locked(request.args.get('openid') or '',
                                            session_obj.live_id, session_obj.id)
@@ -1417,9 +1365,7 @@ def init_mini_program_api(data_service, room_manager):
             report['contrib_locked'] = bool(locked)
             if locked:
                 report['ranking'] = []
-            resp = ok(report)
-            resp.headers['X-Report-Cache'] = 'HIT' if _cache_hit else 'MISS'
-            return resp
+            return ok(report)
         except Exception as e:
             logger.error(f"/api/mini-program/live-report/session 失败: {e}")
             return fail(1, '服务器开小差了，请稍后重试')
@@ -1705,7 +1651,7 @@ def init_mini_program_api(data_service, room_manager):
             return ok({'list': items, 'total': len(items)})
         except Exception as ex:
             logger.error(f"/api/mini-program/behavior-events 失败: {ex}")
-            return fail(1, '运行日志获取失败，请稍后重试')
+            return fail(1, str(ex))
 
     @bp.route('/mini-program/feature-flags', methods=['GET'])
     def mini_program_feature_flags():
@@ -1894,7 +1840,7 @@ def init_mini_program_api(data_service, room_manager):
             except Exception:
                 continue
         if not cookie:
-            return fail(1, '维护中')
+            return fail(1, '未配置抖音 Cookie')
         try:
             r = requests.get(
                 'https://live.douyin.com/webcast/user/profile/',
