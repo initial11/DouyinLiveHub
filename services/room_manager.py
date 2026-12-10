@@ -927,6 +927,10 @@ class RoomManager:
         logger.info("房间管理器初始化完成")
 
     def _cleanup_stale_statuses(self):
+        # 进程分离（2026-12-10）：api 容器不跑监控，active_rooms 不含 ingest 的房间，
+        # 在这里清理会把正常监控中的房间状态误重置为 stopped。仅 ingest/all 模式执行。
+        if os.environ.get('RUN_MODE', 'all') == 'api':
+            return
         """
         清理状态不一致的房间
         当应用被强制退出后，数据库中的状态可能仍为 monitoring
