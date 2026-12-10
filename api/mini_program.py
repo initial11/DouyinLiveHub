@@ -1974,8 +1974,7 @@ def init_mini_program_api(data_service, room_manager):
             openid = _openid_by_token(token) if token else ''
             if not openid:
                 return fail(1, '未登录')
-            with _STORE_LOCK:
-                rec = _load_store().get(openid) or {}
+            rec = mp_mysql_store.user_get_one(openid) or {}
             types = rec.get('types') or []
             return ok({
                 'types': types,
@@ -1997,9 +1996,7 @@ def init_mini_program_api(data_service, room_manager):
         openid = (request.args.get('openid') or '').strip()
         if not openid:
             return fail(1, '缺少 openid')
-        with _STORE_LOCK:
-            store = _load_store()
-        rec = store.get(openid) or {}
+        rec = mp_mysql_store.user_get_one(openid) or {}
         return ok({'subscribed_ids': [str(x) for x in (rec.get('subscribed_ids') or [])]})
 
     @bp.route('/mini-program/home-order', methods=['GET'])
