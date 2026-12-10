@@ -63,6 +63,27 @@ _USERS_CACHE = {'data': None, 'ts': 0.0}
 _USERS_CACHE_TTL = 60.0  # 2026-12-10: 登录风暴全表 JSON 解码打满 CPU，加进程内 60s 缓存
 
 
+def _user_rec_from_row(r):
+    """MpUser 行 -> rec dict（users_all / user_get_one 共用映射）。"""
+    rec = {
+        'user_token': r.user_token or '',
+        'nickname': r.nickname or '',
+        'types': list(r.types or []),
+        'credit_count': int(r.credit_count or 0),
+        'subscribed_ids': list(r.subscribed_ids or []),
+        'only_home_streamers': bool(r.only_home_streamers),
+        'dnd_mode': bool(r.dnd_mode),
+        'dnd_start': r.dnd_start or '22:00',
+        'dnd_end': r.dnd_end or '08:00',
+        'tool_unlocked': bool(r.tool_unlocked),
+        'updated_at': int(r.updated_at or 0),
+    }
+    # extra 兜底：未知字段原样带回（含未来新增字段）
+    for k, v in (r.extra or {}).items():
+        rec[k] = v
+    return rec
+
+
 def users_all():
     import time as _t
     now = _t.time()
@@ -73,58 +94,69 @@ def users_all():
         rows = s.query(MpUser).all()
         out = {}
         for r in rows:
-            rec = {
-                'user_token': r.user_token or '',
-                'nickname': r.nickname or '',
-                'types': list(r.types or []),
-                'credit_count': int(r.credit_count or 0),
-                'subscribed_ids': list(r.subscribed_ids or []),
-                'only_home_streamers': bool(r.only_home_streamers),
-                'dnd_mode': bool(r.dnd_mode),
-                'dnd_start': r.dnd_start or '22:00',
-                'dnd_end': r.dnd_end or '08:00',
-                'tool_unlocked': bool(r.tool_unlocked),
-                'updated_at': int(r.updated_at or 0),
-            }
-            # extra 兜底：未知字段原样带回（含未来新增字段）
-            for k, v in (r.extra or {}).items():
-                rec[k] = v
-            out[r.openid] = rec
+            out[r.openid] = _user_rec_from_row(r)
         _USERS_CACHE['data'] = out
         _USERS_CACHE['ts'] = now
         return out
 
 
+def _apply_user_rec(row, rec):
+    """rec 字段写入 ORM 行（known 走列、其余进 extra）；缺省字段保留行现值。"""
+    rec = dict(rec or {})
+    known = {}
+    extra = {}
+    for k, v in rec.items():
+        if k in _USER_FIELDS:
+            known[k] = v
+        else:
+            extra[k] = v
+    row.user_token = str(known.get('user_token') or row.user_token or '')
+    row.nickname = str(known.get('nickname') or row.nickname or '')
+    row.types = list(known.get('types') or row.types or [])
+    cc = known.get('credit_count')
+    row.credit_count = int(cc if cc is not None else row.credit_count or 0)
+    row.subscribed_ids = list(known.get('subscribed_ids') or row.subscribed_ids or [])
+    row.only_home_streamers = bool(known.get('only_home_streamers', row.only_home_streamers))
+    row.dnd_mode = bool(known.get('dnd_mode', row.dnd_mode))
+    row.dnd_start = str(known.get('dnd_start') or row.dnd_start or '22:00')
+    row.dnd_end = str(known.get('dnd_end') or row.dnd_end or '08:00')
+    row.tool_unlocked = bool(known.get('tool_unlocked', row.tool_unlocked))
+    ua = known.get('updated_at')
+    row.updated_at = int(ua if ua is not None else row.updated_at or 0)
+    row.extra = extra
+
+
+def user_get_one(openid):
+    """单行读取（2026-12-10 热路径专用）：O(1)，替代 _load_store 全表加载。"""
+    with Session(_engine()) as s:
+        r = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
+        return _user_rec_from_row(r) if r else None
+
+
+def user_upsert_one(openid, rec):
+    """单行 upsert（rec 为完整 rec——由 user_get_one 取出后合并改动而来）。"""
+    with Session(_engine()) as s:
+        row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
+        if row is None:
+            row = MpUser(openid=str(openid))
+            s.add(row)
+        _apply_user_rec(row, rec)
+        s.commit()
+    _USERS_CACHE['data'] = None
+    _USERS_CACHE['ts'] = 0.0
+
+
 def users_save(store):
-    """整条重建语义：store 里有的全量落库，库里多出的 openid 删除。"""
+    """整条重建语义（upsert-only，2026-12-10 起不再删除库里多出的用户）。"""
     store = dict(store or {})
     with Session(_engine()) as s:
         existing = {r.openid: r for r in s.query(MpUser).all()}
         for openid, rec in store.items():
-            rec = dict(rec or {})
-            known = {}
-            extra = {}
-            for k, v in rec.items():
-                if k in _USER_FIELDS:
-                    known[k] = v
-                else:
-                    extra[k] = v
             row = existing.pop(openid, None)
             if row is None:
                 row = MpUser(openid=str(openid))
                 s.add(row)
-            row.user_token = str(known.get('user_token') or '')
-            row.nickname = str(known.get('nickname') or '')
-            row.types = list(known.get('types') or [])
-            row.credit_count = int(known.get('credit_count') or 0)
-            row.subscribed_ids = list(known.get('subscribed_ids') or [])
-            row.only_home_streamers = bool(known.get('only_home_streamers'))
-            row.dnd_mode = bool(known.get('dnd_mode'))
-            row.dnd_start = str(known.get('dnd_start') or '22:00')
-            row.dnd_end = str(known.get('dnd_end') or '08:00')
-            row.tool_unlocked = bool(known.get('tool_unlocked'))
-            row.updated_at = int(known.get('updated_at') or 0)
-            row.extra = extra
+            _apply_user_rec(row, rec)
         # 2026-12-10: 双容器部署后禁用整条重建的删除语义——
         # 旧视图全量保存会误删另一容器新增的用户，改为纯 upsert。
         s.commit()

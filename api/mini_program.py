@@ -377,8 +377,7 @@ def _check_token(openid, body):
         return None
     try:
         with _STORE_LOCK:
-            store = _load_store()
-            rec = store.get(openid) or {}
+            rec = mp_mysql_store.user_get_one(openid) or {}
             saved = rec.get('user_token') or ''
             if not saved:
                 # 存量用户 token 缺失（升级前老用户/曾被整条重建覆盖）：收养请求
@@ -386,15 +385,13 @@ def _check_token(openid, body):
                 if rec and token.startswith('ut_'):
                     rec['user_token'] = token
                     rec['updated_at'] = int(time.time())
-                    store[openid] = rec
-                    _save_store(store)
+                    mp_mysql_store.user_upsert_one(openid, rec)
                 return None
             if saved != token:
                 # token 不一致：以最新请求为准收养覆盖（多端互踢、历史丢 token 均自愈）
                 rec['user_token'] = token
                 rec['updated_at'] = int(time.time())
-                store[openid] = rec
-                _save_store(store)
+                mp_mysql_store.user_upsert_one(openid, rec)
     except Exception as e:
         logger.warning(f"token 校验异常 openid={openid}: {e}")
         return '身份校验异常，请稍后重试'
@@ -405,8 +402,7 @@ def upsert_subscription(openid, types, only_home_streamers=None, dnd_mode=False,
                         dnd_start='22:00', dnd_end='08:00', subscribed_ids=None):
     """合并语义：types 只增不减（关闭某类走 toggle_remove_type），避免多页面/多端互相覆盖。"""
     with _STORE_LOCK:
-        store = _load_store()
-        prev = store.get(openid) or {}
+        prev = mp_mysql_store.user_get_one(openid) or {}
         ids = prev.get('subscribed_ids') or []
         if subscribed_ids is not None:
             ids = [str(x) for x in subscribed_ids]
@@ -432,7 +428,7 @@ def upsert_subscription(openid, types, only_home_streamers=None, dnd_mode=False,
             'credit_count': int(prev.get('credit_count') or 0),
             'updated_at': int(time.time()),
         }
-        _save_store(store)
+        mp_mysql_store.user_upsert_one(openid, store[openid])
 
 
 def authorize_subscription(openid, platform_result):
@@ -441,8 +437,7 @@ def authorize_subscription(openid, platform_result):
     返回与上一版小程序 /message-authorizations 一致的字段，供前端直接展示。
     """
     with _STORE_LOCK:
-        store = _load_store()
-        rec = store.get(openid) or {
+        rec = mp_mysql_store.user_get_one(openid) or {
             'types': [],
             'only_home_streamers': False,
             'dnd_mode': False,
@@ -457,8 +452,7 @@ def authorize_subscription(openid, platform_result):
             credit_added = True
         rec['credit_count'] = credit_count
         rec['updated_at'] = int(time.time())
-        store[openid] = rec
-        _save_store(store)
+        mp_mysql_store.user_upsert_one(openid, rec)
     return {
         'accepted': platform_result == 'accept',
         'creditAdded': credit_added,
@@ -473,11 +467,11 @@ def get_credit_count(openid):
 
 
 def notify_count(openid=None):
+    if openid:
+        rec = mp_mysql_store.user_get_one(openid) or {}
+        return int(rec.get('credit_count') or 0)
     with _STORE_LOCK:
         store = _load_store()
-    if openid:
-        rec = store.get(openid) or {}
-        return int(rec.get('credit_count') or 0)
     return sum(1 for rec in store.values() if rec.get('types'))
 
 
@@ -1202,13 +1196,11 @@ def init_mini_program_api(data_service, room_manager):
             # 昵称与 types 分开存：subscribe 是全量上报，昵称只在用户改动时传
             if nickname:
                 with _STORE_LOCK:
-                    store = _load_store()
-                    rec = store.get(openid)
+                    rec = mp_mysql_store.user_get_one(openid)
                     if rec is not None and rec.get('nickname') != nickname:
                         rec['nickname'] = nickname
                         rec['updated_at'] = int(time.time())
-                        store[openid] = rec
-                        _save_store(store)
+                        mp_mysql_store.user_upsert_one(openid, rec)
             return ok({'saved': True, 'types': sorted(set(types))})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe 失败: {e}")
@@ -1571,8 +1563,7 @@ def init_mini_program_api(data_service, room_manager):
             if _t:
                 return fail(1, _t)
             with _STORE_LOCK:
-                store = _load_store()
-                rec = store.get(openid) or {}
+                rec = mp_mysql_store.user_get_one(openid) or {}
                 cur = set(rec.get('types') or [])
                 if enabled:
                     cur.add(t)
@@ -1581,8 +1572,7 @@ def init_mini_program_api(data_service, room_manager):
                 rec['types'] = sorted(cur)
                 rec.setdefault('subscribed_ids', [])
                 rec['updated_at'] = int(time.time())
-                store[openid] = rec
-                _save_store(store)
+                mp_mysql_store.user_upsert_one(openid, rec)
             return ok({'type': t, 'enabled': enabled, 'types': rec['types']})
         except Exception as e:
             logger.error(f"/api/mini-program/subscribe/toggle 失败: {e}")
