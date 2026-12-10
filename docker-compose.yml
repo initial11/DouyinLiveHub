@@ -91,6 +91,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "db:172.20.0.10"
+      - "redis:172.20.0.11"
 
   # ==================== 采集服务（2026-12-10 进程分离）====================
   # 礼物/弹幕解析是 CPU 密集：threading 多线程并行采集可跑几万条/分钟；
@@ -152,6 +153,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "db:172.20.0.10"
+      - "redis:172.20.0.11"
 
   # ==================== Redis（SocketIO 跨容器事件队列）====================
   redis:
@@ -160,7 +162,8 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
     networks:
-      - douyin-network
+      douyin-network:
+        ipv4_address: 172.20.0.11
 
 
   # ==================== 数据库服务 ====================
