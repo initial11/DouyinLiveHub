@@ -59,7 +59,16 @@ def _engine():
 
 # ---- 订阅用户（原 subscriptions.json，dict[openid, rec]）----
 
+_USERS_CACHE = {'data': None, 'ts': 0.0}
+_USERS_CACHE_TTL = 60.0  # 2026-12-10: 登录风暴全表 JSON 解码打满 CPU，加进程内 60s 缓存
+
+
 def users_all():
+    import time as _t
+    now = _t.time()
+    c = _USERS_CACHE
+    if c['data'] is not None and now - c['ts'] < _USERS_CACHE_TTL:
+        return c['data']
     with Session(_engine()) as s:
         rows = s.query(MpUser).all()
         out = {}
@@ -81,6 +90,8 @@ def users_all():
             for k, v in (r.extra or {}).items():
                 rec[k] = v
             out[r.openid] = rec
+        _USERS_CACHE['data'] = out
+        _USERS_CACHE['ts'] = now
         return out
 
 
@@ -114,9 +125,11 @@ def users_save(store):
             row.tool_unlocked = bool(known.get('tool_unlocked'))
             row.updated_at = int(known.get('updated_at') or 0)
             row.extra = extra
-        for openid in list(existing):
-            s.query(MpUser).filter(MpUser.openid == openid).delete()
+        # 2026-12-10: 双容器部署后禁用整条重建的删除语义——
+        # 旧视图全量保存会误删另一容器新增的用户，改为纯 upsert。
         s.commit()
+        _USERS_CACHE['data'] = None  # 落库后失效缓存，下次加载取最新
+        _USERS_CACHE['ts'] = 0.0
 
 
 
