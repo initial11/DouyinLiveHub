@@ -671,6 +671,13 @@ class MonitoredRoom:
                 if self.shutdown_event.is_set():
                     logger.info(f"房间 {self.live_id} 轮询被手动停止")
                     return False
+                # 心跳：离线等待期整个周期都困在本函数内部循环，外层 _monitor_loop
+                # 顶部的心跳打不到——必须在这里也打（内部 30s 节流，零成本）
+                try:
+                    from services.room_liveness import touch_room_alive
+                    touch_room_alive(self.live_id)
+                except Exception:
+                    pass
                 time.sleep(1)
 
         # 被手动停止
