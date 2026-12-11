@@ -202,6 +202,14 @@ def _render_message_data(etype, streamer_name, detail, now, remaining=None, titl
 
 
 # ---- 微信服务端 API ----
+# 微信 API 共享连接池（2026-12-12）：登录风暴下每次 code2session 都新建
+# TCP+TLS 握手（100-300ms），几百并发握手把 gevent worker 的 GIL 锁死(554)。
+# 共享 Session + keep-alive：握手一次长期复用，风暴期 CPU 从握手降到传输。
+_WX_SESSION = requests.Session()
+_WX_SESSION.mount('https://', requests.adapters.HTTPAdapter(
+    pool_connections=64, pool_maxsize=64, max_retries=1))
+_WX_SESSION.mount('http://', requests.adapters.HTTPAdapter(
+    pool_connections=16, pool_maxsize=16))
 _ACCESS_TOKEN_CACHE = {'token': None, 'expires_at': 0}
 _ACCESS_TOKEN_LOCK = threading.Lock()
 
@@ -211,7 +219,7 @@ def _wechat_access_token():
         if _ACCESS_TOKEN_CACHE['token'] and time.time() < _ACCESS_TOKEN_CACHE['expires_at'] - 60:
             return _ACCESS_TOKEN_CACHE['token']
     try:
-        r = requests.get('https://api.weixin.qq.com/cgi-bin/token', params={
+        r = _WX_SESSION.get('https://api.weixin.qq.com/cgi-bin/token', params={
             'grant_type': 'client_credential',
             'appid': WX_APPID,
             'secret': WX_SECRET,
@@ -235,7 +243,7 @@ def exchange_openid(code):
     if not WX_APPID or not WX_SECRET:
         raise RuntimeError('未配置 WX_APPID/WX_SECRET')
     try:
-        r = requests.get('https://api.weixin.qq.com/sns/jscode2session', params={
+        r = _WX_SESSION.get('https://api.weixin.qq.com/sns/jscode2session', params={
             'appid': WX_APPID,
             'secret': WX_SECRET,
             'js_code': code,
