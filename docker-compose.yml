@@ -15,8 +15,9 @@ services:
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
     container_name: douyin-live-api
     restart: unless-stopped
-    # CPU 优先级：5000 人场景下 api 抢到资源的权重是 ingest 的 2 倍（保小程序响应）
-    cpu_shares: 1024
+    # CPU 优先级（2026-12-11 用户定调）：礼物采集完整性 > HTTP 延迟
+    # ingest 拿大头（风暴期解析永不饥饿 → 不踢线不漏采），api 高峰略排队但不出错
+    cpu_shares: 512
     # 复用现有镜像（带宽慢，重建基础镜像耗时过长）
     image: douyinlivehub-app:latest
     # api 专职 IO 密集：gevent worker 协程化，杜绝线程爆炸（ingest 容器保持 threading 采集）
@@ -107,7 +108,8 @@ services:
         UV_IMAGE: ${DOCKER_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
     container_name: douyin-live-ingest
     restart: unless-stopped
-    cpu_shares: 512
+    # 采集优先：风暴期 2/3 核保底（用户明确指示：先保证礼物）
+    cpu_shares: 1024
     image: douyinlivehub-app:latest
     command: python app.py
     ulimits:
