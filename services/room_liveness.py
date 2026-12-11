@@ -13,7 +13,7 @@ import config
 _REDIS = None
 _LAST_TOUCH = {}
 _TOUCH_INTERVAL = 30.0   # 心跳节流：同房间 30 秒最多写一次
-_ALIVE_TTL = 90          # 心跳过期时间（秒），超时视为监控死亡
+_ALIVE_TTL = 300         # 心跳过期时间（秒）——轮询间隔可能超 90s 导致 key 闪烁（面板按钮跳变），放宽到 300s
 
 
 def _client():
