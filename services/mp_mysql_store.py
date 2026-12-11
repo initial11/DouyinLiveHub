@@ -19,6 +19,7 @@ import time
 
 from sqlalchemy import create_engine, func as sa_func
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 import config
 from models.database import (
@@ -145,13 +146,22 @@ def user_delete_one(openid):
 
 def user_upsert_one(openid, rec):
     """单行 upsert（rec 为完整 rec——由 user_get_one 取出后合并改动而来）。"""
-    with Session(_engine()) as s:
-        row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
-        if row is None:
-            row = MpUser(openid=str(openid))
-            s.add(row)
-        _apply_user_rec(row, rec)
-        s.commit()
+    attempt = 0
+    while True:
+        try:
+            with Session(_engine()) as s:
+                row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
+                if row is None:
+                    row = MpUser(openid=str(openid))
+                    s.add(row)
+                _apply_user_rec(row, rec)
+                s.commit()
+            break
+        except IntegrityError:
+            attempt += 1
+            if attempt >= 3:
+                raise
+            time.sleep(0.05)
     _USERS_CACHE['data'] = None
     _USERS_CACHE['ts'] = 0.0
 
@@ -180,18 +190,31 @@ def user_upsert_login(openid: str, user_token: str, nickname=None):
     背景：get_openid 是最高频接口，旧实现走 load-all(2487行JSON解码) +
     save-all(2487对象ORM flush) 在登录风暴下把 gevent 循环冻死(504)。
     单行操作 O(1)，与全量语义的差别仅是不删除其他用户——登录路径本就无删除需求。
+
+    并发（2026-12-11）：同用户双并发登录会同时 SELECT 到空 → 双 INSERT 撞主键
+    （删除账号后的重登潮实测触发）。撞键自动回退重试：此时行已存在，走更新路径。
     """
-    with Session(_engine()) as s:
-        row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
-        if row is None:
-            row = MpUser(openid=str(openid))
-            s.add(row)
-        if user_token is not None:
-            row.user_token = str(user_token)
-        if nickname is not None:
-            row.nickname = str(nickname)
-        row.updated_at = int(time.time())
-        s.commit()
+    attempt = 0
+    while True:
+        try:
+            with Session(_engine()) as s:
+                row = s.query(MpUser).filter(MpUser.openid == str(openid)).first()
+                if row is None:
+                    row = MpUser(openid=str(openid))
+                    s.add(row)
+                if user_token is not None:
+                    row.user_token = str(user_token)
+                if nickname is not None:
+                    row.nickname = str(nickname)
+                row.updated_at = int(time.time())
+                s.commit()
+            break
+        except IntegrityError:
+            session_rolled = True
+            attempt += 1
+            if attempt >= 3:
+                raise
+            time.sleep(0.05)
     _USERS_CACHE['data'] = None
     _USERS_CACHE['ts'] = 0.0
 
