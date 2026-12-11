@@ -924,22 +924,25 @@ def _mp_sign_expected(token, ts):
 
 
 def _openid_by_token(token):
-    """token -> openid（内存索引，60s TTL 重建；新签发 token 由登录端点直写）。"""
-    now = time.time()
-    if token in _TOKEN_INDEX and now - _TOKEN_INDEX_TS[0] <= 60:
+    """token -> openid（2026-12-12 改为单行索引直查 O(1)）。
+
+    旧实现：每 60s（或缓存未命中时）全表重建 token 索引——登录风暴下
+    users_all 缓存被登录写不停失效，导致鉴权门每请求全表重载 1826 行
+    ORM，api worker 被打满（22:36-23:45 两次 554 的根因）。
+    新实现：DB 按 user_token 索引单行查询（idx_mp_users_user_token），
+    命中结果缓存在内存（token 与 openid 映射稳定，无 TTL 需求）。"""
+    if not token:
+        return None
+    if token in _TOKEN_INDEX:
         return _TOKEN_INDEX.get(token)
-    idx = {}
     try:
-        for oid, rec in (_load_store() or {}).items():
-            t = (rec or {}).get('user_token') or ''
-            if t:
-                idx[t] = oid
+        oid = mp_mysql_store.user_get_openid_by_token(token)
     except Exception as e:
-        logger.warning(f'token 索引构建失败: {e}')
-    _TOKEN_INDEX.clear()
-    _TOKEN_INDEX.update(idx)
-    _TOKEN_INDEX_TS[0] = now
-    return _TOKEN_INDEX.get(token)
+        logger.warning(f'token 查询失败: {e}')
+        return None
+    if oid:
+        _TOKEN_INDEX[token] = oid
+    return oid
 
 
 _NONCE_SEEN = {}

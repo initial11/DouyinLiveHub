@@ -248,7 +248,10 @@ class LiveSession(Base):
 class MpUser(Base):
     """小程序订阅用户（原 api/subscriptions.json）"""
     __tablename__ = 'mp_users'
-    __table_args__ = {'mysql_charset': 'utf8mb4'}
+    __table_args__ = (
+        Index('idx_mp_users_user_token', 'user_token'),
+        {'mysql_charset': 'utf8mb4'},
+    )
 
     openid = Column(String(64), primary_key=True, comment='微信openid')
     user_token = Column(String(80), default='', comment='身份校验token(ut_前缀)')

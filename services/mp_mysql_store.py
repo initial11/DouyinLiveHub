@@ -127,6 +127,14 @@ def _apply_user_rec(row, rec):
     row.extra = extra
 
 
+def user_get_openid_by_token(token):
+    """鉴权门专用（2026-12-12）：token -> openid 单行索引查询 O(1)。
+    替代 _openid_by_token 的全表重建——登录风暴下全表加载把 api 打死(554)。"""
+    with Session(_engine()) as s:
+        r = s.query(MpUser.openid).filter(MpUser.user_token == str(token)).first()
+        return r[0] if r else None
+
+
 def user_get_one(openid):
     """单行读取（2026-12-10 热路径专用）：O(1)，替代 _load_store 全表加载。"""
     with Session(_engine()) as s:
@@ -210,13 +218,14 @@ def user_upsert_login(openid: str, user_token: str, nickname=None):
                 s.commit()
             break
         except IntegrityError:
-            session_rolled = True
             attempt += 1
             if attempt >= 3:
                 raise
             time.sleep(0.05)
-    _USERS_CACHE['data'] = None
-    _USERS_CACHE['ts'] = 0.0
+    # 2026-12-12 关键修复：登录不再失效 users_all 缓存——
+    # 登录风暴下每次登录都清缓存，导致鉴权门每请求全表重载(1826行ORM)=554 死亡螺旋。
+    # 登录只改 token/昵称，推送扇出/计数不依赖其新鲜度，交给 60s TTL 自然刷新。
+    # （缓存不主动失效，60s TTL 自然刷新——见上注释）
 
 
 
