@@ -6,6 +6,20 @@
 - 同房间 1 场直播只推送一次
 - 匹配度 <75% 的截帧图片直接删除
 """
+# ---- 腾讯云 SDK 守卫导入（2026-12-12）：包未安装时给出明确错误而非
+# UnboundLocalError 掩盖（新机部署漏装依赖时 except 子句引用未绑定名会二次崩溃）----
+try:
+    import os as _os_tc
+    from tencentcloud.common import credential as _tc_credential
+    from tencentcloud.common.profile.client_profile import ClientProfile as _tc_ClientProfile
+    from tencentcloud.common.profile.http_profile import HttpProfile as _tc_HttpProfile
+    from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
+    from tencentcloud.iai.v20200303 import iai_client as _tc_iai_client, models as _tc_iai_models
+    _TENCENT_SDK_OK = True
+except ImportError as _e:
+    _TENCENT_SDK_OK = False
+    _TENCENT_SDK_ERR = str(_e)
+
 import sys, os, json, time, base64, subprocess, threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -66,21 +80,17 @@ def _search_face(image_path):
             img_b64 = base64.b64encode(f.read()).decode()
     except Exception:
         return None, None
+    if not _TENCENT_SDK_OK:
+        _log('error', f'腾讯云 SDK 未安装，人脸搜索不可用（pip install tencentcloud-sdk-python）：{_TENCENT_SDK_ERR}')
+        return None, None
     try:
-        import os
-        from tencentcloud.common import credential
-        from tencentcloud.common.profile.client_profile import ClientProfile
-        from tencentcloud.common.profile.http_profile import HttpProfile
-        from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
-        from tencentcloud.iai.v20200303 import iai_client, models as iai_models
+        cred = _tc_credential.Credential(
+            _os_tc.getenv('TAI_SECRET_ID', ''), _os_tc.getenv('TAI_SECRET_KEY', ''))
+        prof = _tc_ClientProfile(httpProfile=_tc_HttpProfile(endpoint='iai.tencentcloudapi.com',
+                                                             reqTimeout=15))
+        client = _tc_iai_client.IaiClient(cred, 'ap-guangzhou', prof)
 
-        cred = credential.Credential(
-            os.getenv('TAI_SECRET_ID', ''), os.getenv('TAI_SECRET_KEY', ''))
-        prof = ClientProfile(httpProfile=HttpProfile(endpoint='iai.tencentcloudapi.com',
-                                                     reqTimeout=15))
-        client = iai_client.IaiClient(cred, 'ap-guangzhou', prof)
-
-        req = iai_models.SearchFacesRequest()
+        req = _tc_iai_models.SearchFacesRequest()
         req.GroupIds = [TENCENT_GROUP]
         req.MaxFaceNum = 10
         req.MaxPersonNum = 10  # 每张脸最多返回10个最相似人员（当前库仅陈泽）
@@ -95,11 +105,8 @@ def _search_face(image_path):
         if best_score is None:
             return 0, ''
         return best_score, ''
-    except TencentCloudSDKException as e:
-        _log('warning', f'腾讯人脸搜索失败: {e.message or e}')
-        return None, None
     except Exception as e:
-        _log('warning', f'腾讯人脸搜索异常: {e}')
+        _log('warning', f'腾讯人脸搜索异常({type(e).__name__}): {getattr(e, "message", "") or e}')
         return None, None
 
 

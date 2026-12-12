@@ -40,3 +40,4 @@ gevent-websocket>=0.10.1
 PySocks
 gunicorn>=21.2
 gevent-websocket>=0.10
+tencentcloud-sdk-python>=3.0.1300
