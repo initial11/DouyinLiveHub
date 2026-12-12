@@ -312,10 +312,13 @@ def _send_subscribe_message(openid, template_id, page, data,
     payload = {
         'touser': openid,
         'template_id': template_id,
-        'page': page,
         'data': data,
         'miniprogram_state': 'formal',
     }
+    if page:
+        payload['page'] = page
+    # page 缺省时整个字段不进 payload：微信渲染为纯文本通知，卡片无进入小程序入口
+    # （2026-12-12 后台自定义通知要求：不带页面=纯提醒）
     resp = _WX_SESSION.post(url, json=payload, timeout=10).json()
     if resp.get('errcode') in (40001, 40014, 42001):
         # access_token 失效（他处刷新/微信侧吊销）：清缓存重取后原地重发一次，

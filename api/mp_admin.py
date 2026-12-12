@@ -367,6 +367,8 @@ def init_mp_admin_api(data_service=None):
         openid_list = data.get('openids') or []
         if not title or not desc:
             return fail(1, '请填写任务名和描述')
+        # page 可选：不填则通知不带进入小程序入口（纯文本提醒，2026-12-12 用户定调）
+        page = (data.get('page') or '').strip()
 
         from api.mini_program import _send_subscribe_message, _load_store, _STORE_LOCK, TEMPLATE_IDS
         from concurrent.futures import ThreadPoolExecutor
@@ -383,8 +385,36 @@ def init_mp_admin_api(data_service=None):
         now = __import__('datetime').datetime.now()
         sent = 0
 
+        skipped = 0
+
+        def _in_dnd(rec):
+            """免打扰模式开启且当前时刻在时段内（支持跨夜窗口如 22:00-08:00）。"""
+            if not (rec.get('dnd_mode') or 0):
+                return False
+            s = (rec.get('dnd_start') or '').strip()
+            e = (rec.get('dnd_end') or '').strip()
+            if not (s and e) or s == e:
+                return False
+            try:
+                sh, sm = map(int, s.split(':')[:2])
+                eh, em = map(int, e.split(':')[:2])
+            except Exception:
+                return False
+            cur = now.hour * 60 + now.minute
+            sv, ev = sh * 60 + sm, eh * 60 + em
+            return (sv <= cur <= ev) if sv <= ev else (cur >= sv or cur <= ev)
+
         def _send(openid):
+            nonlocal skipped
             rec = store.get(openid) or {}
+            # 跳过额度为 0（2026-12-12 用户定调）
+            if int(rec.get('credit_count') or 0) <= 0:
+                skipped += 1
+                return 0
+            # 跳过免打扰时段内的用户（2026-12-12 用户定调）
+            if _in_dnd(rec):
+                skipped += 1
+                return 0
             remain = max(0, int(rec.get('credit_count') or 0) - 1)
             d = {
                 'thing2': {'value': title[:20]},
@@ -393,7 +423,7 @@ def init_mp_admin_api(data_service=None):
                 'time18': {'value': now.strftime('%Y-%m-%d %H:%M:%S')},
             }
             try:
-                return 1 if _send_subscribe_message(openid, template_id, 'pages/index/index', d,
+                return 1 if _send_subscribe_message(openid, template_id, page, d,
                                                     etype='task', streamer=title, source='admin') else 0
             except Exception as e:
                 logger.warning(f'自定义通知发送失败 openid={openid}: {e}')
@@ -404,7 +434,7 @@ def init_mp_admin_api(data_service=None):
                 for r in ex.map(_send, openid_list):
                     sent += r
 
-        return ok({'sent': sent, 'total': len(openid_list)})
+        return ok({'sent': sent, 'total': len(openid_list), 'skipped': skipped})
 
     @bp.route('/push-logs/<int:ts>', methods=['DELETE'])
     def delete_push_log(ts):
