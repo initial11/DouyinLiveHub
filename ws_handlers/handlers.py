@@ -464,6 +464,16 @@ class WebDouyinLiveFetcher:
         except Exception as e:
             self.log.debug(f'飘屏弹幕解析失败: {e}')
 
+    def _cleanup_combo_gifts(self, now):
+        """清理超过十分钟无新增量的连击状态（原版设计：防内存泄漏与陈旧状态干扰）"""
+        try:
+            expired = [key for key, st in self.monitored_room.combo_gifts.items()
+                       if now - st.get('updated_at', 0) > 600]
+            for key in expired:
+                del self.monitored_room.combo_gifts[key]
+        except Exception:
+            pass
+
     def _handle_gift_message(self, gift_msg):
 
         # 礼物全量推送已移除：礼物提醒由行为监控定向触发
@@ -475,6 +485,7 @@ class WebDouyinLiveFetcher:
         """
         # 任何礼物消息到达都证明 Cookie 工作正常（在去重前记录）
         self.last_gift_time = time.time()
+        self._cleanup_combo_gifts(self.last_gift_time)
         # 礼物采集总开关：关闭时除首页账号外不采集——不入库/不更新贡献/不计行为/不推送
         if str(self.live_id) in config.HOME_COOKIE_LIVE_IDS:
             # 首页三账号：独立开关 gift_collect_home（2026-09-17）
@@ -561,7 +572,10 @@ class WebDouyinLiveFetcher:
         # ========== 第二步：使用 group_id 组合连击礼物 ==========
         # 有 group_id 的礼物都可能是连击礼物（不依赖 send_type）
         if group_id_str:
-            combo_key = f"{group_id_str}_{user_id}_{gift_id_str}"
+            # 匿名用户 uid 格式 anon_<昵称>_<级>——后缀逐条变化(2026-12-12 事故实锤)，
+            # 连击状态键以剥离后缀的 base 为准，防止同一连击被拆成多条重复计价
+            key_user = user_id.rsplit("_", 1)[0] if user_id.startswith("anon_") else user_id
+            combo_key = f"{group_id_str}_{key_user}_{gift_id_str}"
 
             # 检查是否有 combo_count（连击计数）
             current_count = getattr(gift_msg, 'combo_count', None)
@@ -571,95 +585,63 @@ class WebDouyinLiveFetcher:
                 # 获取每次连击的礼物数量
                 per_combo_count = gift_msg.group_count if hasattr(gift_msg, 'group_count') else 1
 
-                # 初始化或获取 combo 状态
+                # 初始化或获取 combo 状态（对齐原版设计 2026-12-13：不可变增量明细）
                 if combo_key not in self.monitored_room.combo_gifts:
                     self.monitored_room.combo_gifts[combo_key] = {
                         'last_count': 0,
                         'last_gift_count': 0,
-                        'db_id': None,
+                        'updated_at': self.last_gift_time,
                     }
+                state = self.monitored_room.combo_gifts[combo_key]
 
-                last_count = self.monitored_room.combo_gifts[combo_key]['last_count']
-
-                # 检查重复：count 不变则跳过
-                if current_count == last_count:
-                    self.log.debug(f"连击礼物重复消息，跳过: combo_key={combo_key}, count={current_count}")
+                # 计数回退/重复：跳过（不重置、不插行——对齐原版，杜绝重复计价）
+                if current_count <= state.get('last_count', 0):
+                    self.log.debug(
+                        f"连击礼物计数未增长，跳过: combo_key={combo_key}, "
+                        f"last_count={state.get('last_count', 0)}, current_count={current_count}"
+                    )
                     return
 
-                # 检测 combo_count 回退（如抖音发送汇总消息导致 combo_count 变小）
-                count_diff = current_count - last_count
-                if count_diff < 0:
-                    # combo_count 回退，重置为新序列
-                    self.log.debug(
-                        f"连击礼物 combo_count 回退，重置为新序列: combo_key={combo_key}, "
-                        f"last_count={last_count}, current_count={current_count}, "
-                        f"per_combo_count={per_combo_count}"
-                    )
-                    self.monitored_room.combo_gifts[combo_key] = {
-                        'last_count': 0,
-                        'last_gift_count': 0,
-                        'db_id': None,
-                    }
-
-                # 更新状态
-                self.monitored_room.combo_gifts[combo_key]['last_count'] = current_count
-
-                # 总礼物数量 = 连击次数 × 每次数量
+                # 总礼物数量 = 连击次数 × 每次数量；本次增量 = 新累计 - 上次累计
                 gift_count = current_count * per_combo_count
+                partial_count = gift_count - state.get('last_gift_count', 0)
+                partial_value = gift_price * partial_count
                 total_gift_value = gift_price * gift_count
 
-                # 判断是插入新记录还是更新已有记录
-                db_id = self.monitored_room.combo_gifts[combo_key]['db_id']
-                is_new_record = (db_id is None)
-
-                if is_new_record:
-                    msg = data_service.save_gift_message(
-                        self.live_id,
-                        live_session_id=self.current_session_id,
-                        anchor_name=self.anchor_name,
-                        user_id=user_id,
-                        user_name=user,
-                        user_level=level,
-                        gift_id=gift_id_str,
-                        gift_name=gift_name,
-                        gift_count=gift_count,
-                        gift_price=gift_price,
-                        total_value=total_gift_value,
-                        send_type='combo',
-                        group_id=group_id_str,
-                        trace_id=trace_id,
-                        fans_club_level=fans_club_level
-                    )
-                    if msg:
-                        self.monitored_room.combo_gifts[combo_key]['db_id'] = msg.id
-                    self.log.debug(f"连击礼物首次保存: {user} {gift_name}x{gift_count}, db_id={msg.id if msg else None}")
-                else:
-                    data_service.update_gift_message(
-                        db_id,
-                        gift_count=gift_count,
-                        total_value=total_gift_value
-                    )
-                    self.log.debug(f"连击礼物更新记录: {user} {gift_name}x{gift_count}, db_id={db_id}")
-
-                # 计算本次增量（用于统计和推送）
-                # 使用总礼物数量差值，而非 count_diff * per_combo_count
-                # 因为 group_count 在同一连击序列中可能变化
-                last_gift_count = self.monitored_room.combo_gifts[combo_key]['last_gift_count']
-                partial_count = gift_count - last_gift_count
-                self.monitored_room.combo_gifts[combo_key]['last_gift_count'] = gift_count
-                partial_value = gift_price * partial_count
-
-                # 防护：跳过非正增量，防止任何情况下产生负数统计
+                # 防护：跳过非正增量
                 if partial_count <= 0:
                     self.log.warning(
-                        f"连击礼物增量异常，跳过统计更新: combo_key={combo_key}, "
-                        f"gift_count={gift_count}, last_gift_count={last_gift_count}, "
-                        f"partial_count={partial_count}"
+                        f"连击礼物增量异常，跳过: combo_key={combo_key}, "
+                        f"gift_count={gift_count}, partial_count={partial_count}"
                     )
-                    # 数据库记录已更新（总量是正确的），只跳过增量统计和推送
-                    if gift_msg.repeat_end == 1:
-                        del self.monitored_room.combo_gifts[combo_key]
                     return
+
+                # 增量行入库（不可变明细；DB 每行只存增量，SUM 与记账天然一致）
+                saved = data_service.save_gift_message(
+                    self.live_id,
+                    live_session_id=self.current_session_id,
+                    anchor_name=self.anchor_name,
+                    user_id=user_id,
+                    user_name=user,
+                    user_level=level,
+                    gift_id=gift_id_str,
+                    gift_name=gift_name,
+                    gift_count=partial_count,
+                    gift_price=gift_price,
+                    total_value=partial_value,
+                    send_type='combo',
+                    group_id=group_id_str,
+                    trace_id=trace_id,
+                    fans_club_level=fans_club_level
+                )
+                if saved is None:
+                    self.log.error(f"连击礼物增量保存失败: {user} {gift_name}x{partial_count}")
+                    return
+
+                # 更新状态
+                state['last_count'] = current_count
+                state['last_gift_count'] = gift_count
+                state['updated_at'] = self.last_gift_time
 
                 self.total_income += partial_value
                 self.gift_users.add(user)
@@ -730,11 +712,11 @@ class WebDouyinLiveFetcher:
                 self.log.debug(f"普通礼物重复消息（group_id去重），跳过: combo_key={combo_key}")
                 return
 
-            # 标记为已处理
+            # 标记为已处理（普通礼物分支，与增量设计的状态结构对齐）
             self.monitored_room.combo_gifts[combo_key] = {
                 'last_count': 0,
                 'last_gift_count': 0,
-                'db_id': None,
+                'updated_at': self.last_gift_time,
             }
 
             # 连击结束时清理内存
