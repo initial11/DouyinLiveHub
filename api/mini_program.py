@@ -557,9 +557,19 @@ def notify_event(etype, streamer_name='', streamer_id='', detail='',
     使微信通知里的开播时间与小程序记录口径一致；缺省为调用时刻。"""
     if not page:
         if etype == 'live':
-            # 开播通知直达实时数据页;下播后同路径返回最近场次=历史数据(11-17)
-            page = ('pages/live_session_detail/live_session_detail?live_id='
-                    + str(streamer_id or ''))
+            # 开播通知直达实时数据页。2026-12-12：携带 session_id 锁定具体场次——
+            # 之前带 live_id，战报页按'最新场次'加载，通知晚点/场次切换后会串场(用户报告)。
+            # 无进行中场次时回退 live_id（下播后同路径返回最近场次=历史数据）
+            try:
+                _sess_id = mp_mysql_store.live_session_current_id(str(streamer_id or ''))
+            except Exception:
+                _sess_id = None
+            if _sess_id:
+                page = ('pages/live_session_detail/live_session_detail?session_id='
+                        + str(_sess_id))
+            else:
+                page = ('pages/live_session_detail/live_session_detail?live_id='
+                        + str(streamer_id or ''))
         else:
             page = page_for_etype(etype)
     if etype not in TEMPLATE_IDS:

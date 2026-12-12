@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 import config
 from models.database import (
     Base, MpUser, MpKv, MpBehaviorEvent, MpPushLog,
-    MpAdSessionUnlock, MpAdFreeUser, get_china_now,
+    MpAdSessionUnlock, MpAdFreeUser, LiveSession, get_china_now,
 )
 
 _ENGINE = None
@@ -125,6 +125,19 @@ def _apply_user_rec(row, rec):
     ua = known.get('updated_at')
     row.updated_at = int(ua if ua is not None else row.updated_at or 0)
     row.extra = extra
+
+
+def live_session_current_id(live_id):
+    """查直播间当前直播中场次的 id（无则 None）。
+    2026-12-12 供推送页参数携带 session_id 用——通知卡片锁定具体场次，
+    避免 live_id 口径加载'最新场次'导致的串场(用户报告)。"""
+    with Session(_engine()) as s:
+        r = (s.query(LiveSession.id)
+             .filter(LiveSession.live_id == str(live_id),
+                     LiveSession.status == 'live')
+             .order_by(LiveSession.id.desc())
+             .first())
+        return r[0] if r else None
 
 
 def user_get_openid_by_token(token):
