@@ -87,7 +87,7 @@ _FLAGS_PATH = os.environ.get(
     'FEATURE_FLAGS_PATH',
     os.path.join(os.path.dirname(os.path.abspath(__file__)), 'feature_flags.json'),
 )
-_FLAGS_LOCK = threading.Lock()
+_FLAGS_LOCK = threading.RLock()  # 2026-12-13 可重入锁：memo 后 _load_flags 内部也持锁，Lock 会在 get_feature_flags/set_feature_flag 路径自死锁（战报接口被小程序请求槽排队拖死）
 
 
 _FLAGS_MEMO = {'data': None, 'ts': 0.0}
