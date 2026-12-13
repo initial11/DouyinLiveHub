@@ -506,6 +506,17 @@ def ad_free_upsert(user_id, enabled):
         return _ad_free_row_dict(row)
 
 
+def ad_unlock_count_today():
+    """今日场次解锁次数（mp_ad_session_unlocks 当天 unlock_time 计数，2026-12-13 面板需求）"""
+    from datetime import datetime
+    with Session(_engine()) as s:
+        today0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return s.query(sa_func.count(MpAdSessionUnlock.id)).filter(
+            MpAdSessionUnlock.is_unlock == True,  # noqa: E712
+            MpAdSessionUnlock.unlock_time >= today0,
+        ).scalar() or 0
+
+
 def ad_free_list():
     """全部永久免广告记录（含停用的，面板展示用），新授予在前。"""
     with Session(_engine()) as s:

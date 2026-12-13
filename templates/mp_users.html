@@ -229,6 +229,11 @@
                             <button v-else class="btn btn-ok btn-sm" @click="toggleAdUnlockSwitch">切回过渡期</button>
                             <span class="text-faint fs-12">过渡期=所有用户免广告无需解锁，供提审版本过渡；审核通过后点「锁死」恢复按场次看广告解锁</span>
                         </div>
+                        <div class="fs-13" style="padding-top:8px;">
+                            <span class="bold">今日场次解锁：</span>
+                            <span class="bold text-ok fs-15" v-text="adUnlockToday"></span>
+                            <span class="text-faint fs-12">次</span>
+                        </div>
                     </div>
                     <div class="card-body" style="border-bottom:1px solid var(--line-2);">
                         <div class="flex flex-wrap gap-2" style="align-items:center;">
@@ -750,6 +755,7 @@
             giftCollect: true,
             giftCollectHome: true,
             cardJumpLiveData: true,
+            adUnlockToday: 0,
             customNotifyTitle: '',
             customNotifyDesc: '',
             customNotifySending: false,
@@ -838,12 +844,14 @@
             },
             async loadAdFree() {
                 try {
-                    const [d, s] = await Promise.all([
+                    const [d, s, c] = await Promise.all([
                         this.api('/api/mp-admin/ad-free-users'),
-                        this.api('/api/mp-admin/ad-unlock-switch')
+                        this.api('/api/mp-admin/ad-unlock-switch'),
+                        this.api('/api/mp-admin/ad-unlock-today')
                     ]);
                     this.adFree.list = d.list || [];
                     this.adUnlockSwitch = !!s.enabled;
+                    this.adUnlockToday = c.count || 0;
                     this.adFree.error = '';
                 } catch (e) { this.adFree.error = e.message; }
             },

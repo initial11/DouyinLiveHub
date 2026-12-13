@@ -260,6 +260,15 @@ def init_mp_admin_api(data_service=None):
     def get_flags():
         return ok({'flags': get_feature_flags(), 'type_names': TYPE_NAMES})
 
+    @bp.route('/ad-unlock-today', methods=['GET'])
+    def ad_unlock_today():
+        """今日场次解锁次数（贡献榜看广告解锁，面板统计显示）。"""
+        try:
+            return ok({'count': int(mp_mysql_store.ad_unlock_count_today() or 0)})
+        except Exception as e:
+            logger.error(f"ad-unlock-today 失败: {e}")
+            return ok({'count': 0})
+
     @bp.route('/card-jump-flag', methods=['GET'])
     def card_jump_flag_get():
         """小程序主播卡片点击行为开关：默认开启=跳转直播数据页；关闭=复制抖音号。"""
