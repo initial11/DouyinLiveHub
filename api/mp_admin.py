@@ -260,6 +260,31 @@ def init_mp_admin_api(data_service=None):
     def get_flags():
         return ok({'flags': get_feature_flags(), 'type_names': TYPE_NAMES})
 
+    @bp.route('/card-jump-flag', methods=['GET'])
+    def card_jump_flag_get():
+        """小程序主播卡片点击行为开关：默认开启=跳转直播数据页；关闭=复制抖音号。"""
+        try:
+            flags = mp_mysql_store.flags_all()
+            return ok({'enabled': bool(flags.get('card_jump_live_data', True))})
+        except Exception as e:
+            logger.error(f"card-jump-flag 读取失败: {e}")
+            return ok({'enabled': True})
+
+    @bp.route('/card-jump-flag', methods=['POST'])
+    def card_jump_flag_set():
+        body = request.get_json(silent=True) or {}
+        enabled = bool(body.get('enabled'))
+        try:
+            from api.mini_program import _FLAGS_LOCK
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['card_jump_live_data'] = bool(enabled)
+                mp_mysql_store.flags_save(flags)
+        except Exception as e:
+            logger.error(f"card-jump-flag 保存失败: {e}")
+            return fail(1, str(e))
+        return ok({'enabled': enabled})
+
     @bp.route('/flags', methods=['POST'])
     def set_flag():
         body = request.get_json(silent=True) or {}

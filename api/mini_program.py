@@ -116,7 +116,10 @@ def set_feature_flag(etype, enabled):
 def get_feature_flags():
     with _FLAGS_LOCK:
         flags = _load_flags()
-    return {t: bool(flags.get(t, True)) for t in TEMPLATE_IDS}
+    out = {t: bool(flags.get(t, True)) for t in TEMPLATE_IDS}
+    # 小程序主播卡片点击行为开关（2026-12-13）：默认开启=跳转直播数据页；关闭=复制抖音号
+    out['card_jump_live_data'] = bool(flags.get('card_jump_live_data', True))
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -398,6 +398,19 @@
                         <div class="fs-12 text-faint mt-2">开关状态保存在服务器 feature_flags.json，重启不丢失。</div>
                     </div>
 
+                    <!-- 主播卡片跳转开关 -->
+                    <div class="card-body" style="padding-top:0;">
+                        <div :class="['flag-card', cardJumpLiveData ? 'on' : 'off']">
+                            <div>
+                                <div class="bold fs-13">👆 主播卡片点击跳转直播数据</div>
+                                <div class="fs-12 text-faint">开启=小程序点击主播卡片进入直播间数据页；关闭=点击复制抖音号。小程序端约 5 分钟内同步。</div>
+                            </div>
+                            <div class="fs-13 f-state" :class="cardJumpLiveData ? 'on' : 'off'"
+                                 v-text="cardJumpLiveData ? '跳转' : '复制抖音号'"></div>
+                            <input type="checkbox" :checked="cardJumpLiveData" @change="toggleCardJump($event.target.checked)">
+                        </div>
+                    </div>
+
                     <!-- 自定义通知发送 -->
                     <div class="card-body" style="padding-top:0;">
                         <div class="custom-card">
@@ -733,6 +746,7 @@
             flags: {},
             giftCollect: true,
             giftCollectHome: true,
+            cardJumpLiveData: true,
             customNotifyTitle: '',
             customNotifyDesc: '',
             customNotifySending: false,
@@ -815,7 +829,7 @@
             switchTab(t) {
                 this.tab = t;
                 if (t === 'logs') this.loadLogs(); else this.loadAll();
-                if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); this.loadGiftCollectHome(); }
+                if (t === 'global-types') { this.loadFlags(); this.loadGiftCollect(); this.loadGiftCollectHome(); this.loadCardJump(); }
                 if (t === 'behavior') this.loadBehavior();
                 if (t === 'ad-free') this.loadAdFree();
             },
@@ -1042,6 +1056,27 @@
                     this.giftCollect = d.enabled;
                 } catch (e) {
                     this.giftCollect = prev;
+                    alert('保存失败: ' + e.message);
+                }
+            },
+            async loadCardJump() {
+                try {
+                    const d = await this.api('/api/mp-admin/card-jump-flag');
+                    this.cardJumpLiveData = d.enabled !== false;
+                } catch (e) {}
+            },
+            async toggleCardJump(enabled) {
+                const prev = this.cardJumpLiveData;
+                this.cardJumpLiveData = enabled;
+                try {
+                    const d = await this.api('/api/mp-admin/card-jump-flag', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: enabled })
+                    });
+                    this.cardJumpLiveData = d.enabled;
+                } catch (e) {
+                    this.cardJumpLiveData = prev;
                     alert('保存失败: ' + e.message);
                 }
             },
