@@ -275,11 +275,13 @@ def init_mp_admin_api(data_service=None):
         body = request.get_json(silent=True) or {}
         enabled = bool(body.get('enabled'))
         try:
-            from api.mini_program import _FLAGS_LOCK
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
             with _FLAGS_LOCK:
                 flags = mp_mysql_store.flags_all()
                 flags['card_jump_live_data'] = bool(enabled)
                 mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags      # 保存后立即刷新 memo（切换即时生效）
+                _FLAGS_MEMO['ts'] = time.time()
         except Exception as e:
             logger.error(f"card-jump-flag 保存失败: {e}")
             return fail(1, str(e))

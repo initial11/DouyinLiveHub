@@ -90,9 +90,20 @@ _FLAGS_PATH = os.environ.get(
 _FLAGS_LOCK = threading.Lock()
 
 
+_FLAGS_MEMO = {'data': None, 'ts': 0.0}
+
 def _load_flags():
-    # 2026-09-11 起 flags 存 MySQL mp_kv 表（原 api/feature_flags.json 保留为迁移前备份）
-    return mp_mysql_store.flags_all()
+    """flags 存 MySQL mp_kv 表。2026-12-13 加 5 秒进程内缓存：
+    小程序卡片点击每次实时拉开关（用户要求立即生效），无缓存时每次点击都打一次
+    MySQL——加 5s memo 后高频点击只读内存；面板保存时立即刷新 memo，体验不变。"""
+    now = time.time()
+    with _FLAGS_LOCK:
+        if _FLAGS_MEMO['data'] is not None and now - _FLAGS_MEMO['ts'] < 5.0:
+            return _FLAGS_MEMO['data']
+        flags = mp_mysql_store.flags_all()
+        _FLAGS_MEMO['data'] = flags
+        _FLAGS_MEMO['ts'] = now
+        return flags
 
 
 def feature_enabled(etype):
@@ -110,6 +121,8 @@ def set_feature_flag(etype, enabled):
         flags = _load_flags()
         flags[etype] = bool(enabled)
         mp_mysql_store.flags_save(flags)
+        _FLAGS_MEMO['data'] = flags   # 保存后立即刷新 memo（面板生效零延迟）
+        _FLAGS_MEMO['ts'] = time.time()
     return bool(enabled)
 
 
