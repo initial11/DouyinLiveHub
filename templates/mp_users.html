@@ -401,13 +401,16 @@
                     <!-- 主播卡片跳转开关 -->
                     <div class="card-body" style="padding-top:0;">
                         <div :class="['flag-card', cardJumpLiveData ? 'on' : 'off']">
-                            <div>
-                                <div class="bold fs-13">👆 主播卡片点击跳转直播数据</div>
-                                <div class="fs-12 text-faint">开启=小程序点击主播卡片进入直播间数据页；关闭=点击复制抖音号。小程序端约 5 分钟内同步。</div>
+                            <div class="min-w-0">
+                                <div class="bold">主播卡片点击跳转直播数据</div>
+                                <div class="fs-13 f-state" :class="cardJumpLiveData ? 'on' : 'off'"
+                                     v-text="cardJumpLiveData ? '跳转直播数据' : '复制抖音号'"></div>
+                                <div class="fs-12 text-faint mt-1">控制小程序点击主播卡片的行为，与点击开关模式实时同步生效。</div>
                             </div>
-                            <div class="fs-13 f-state" :class="cardJumpLiveData ? 'on' : 'off'"
-                                 v-text="cardJumpLiveData ? '跳转' : '复制抖音号'"></div>
-                            <input type="checkbox" :checked="cardJumpLiveData" @change="toggleCardJump($event.target.checked)">
+                            <label class="toggle">
+                                <input type="checkbox" :checked="cardJumpLiveData" @change="toggleCardJump($event.target.checked)">
+                                <span class="track"></span>
+                            </label>
                         </div>
                     </div>
 
