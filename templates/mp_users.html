@@ -235,6 +235,14 @@
                             <span class="text-faint fs-12">次</span>
                         </div>
                         <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
+                            <span class="fs-13 bold">灯牌查询计次开关</span>
+                            <span v-if="fcQuotaSwitch" class="fs-13 bold text-ok">计次中（查询成功扣 1 次）</span>
+                            <span v-else class="fs-13 bold text-warn">过渡期（全部免次数直查）</span>
+                            <button v-if="fcQuotaSwitch" class="btn btn-danger btn-sm" @click="toggleFcQuotaSwitch">切回过渡期</button>
+                            <button v-else class="btn btn-ok btn-sm" @click="toggleFcQuotaSwitch">恢复计次</button>
+                            <span class="text-faint fs-12">过渡期=所有用户免次数直查（新版小程序审核期间用），审核通过后点「恢复计次」启用看广告得次数</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
                             <span class="fs-13 bold">灯牌查询·一次广告发放次数</span>
                             <input class="input inline-edit-input" style="width:90px;" type="number" min="1" max="100"
                                    v-model.number="fcAdBonus.input">
@@ -748,6 +756,7 @@
             userFilter: '',
             adFree: { list: [], input: '', saving: false, error: '' },
             fcAdBonus: { input: 1, saving: false },
+            fcQuotaSwitch: true,
             adUnlockSwitch: false,
             logs: [],
             logFilter: { openid: '', etype: '', success: 'all' },
@@ -853,17 +862,33 @@
             },
             async loadAdFree() {
                 try {
-                    const [d, s, c, b] = await Promise.all([
+                    const [d, s, c, b, q] = await Promise.all([
                         this.api('/api/mp-admin/ad-free-users'),
                         this.api('/api/mp-admin/ad-unlock-switch'),
                         this.api('/api/mp-admin/ad-unlock-today'),
-                        this.api('/api/mp-admin/fc-ad-bonus')
+                        this.api('/api/mp-admin/fc-ad-bonus'),
+                        this.api('/api/mp-admin/fc-quota-switch')
                     ]);
                     this.adFree.list = d.list || [];
                     this.adUnlockSwitch = !!s.enabled;
                     this.adUnlockToday = c.count || 0;
                     this.fcAdBonus.input = b.count || 1;
+                    this.fcQuotaSwitch = !!q.enabled;
                     this.adFree.error = '';
+                } catch (e) { this.adFree.error = e.message; }
+            },
+            async toggleFcQuotaSwitch() {
+                const target = !this.fcQuotaSwitch;
+                if (!target && !confirm('切回过渡期后所有用户免次数直查（新版小程序审核期间用），确认？')) return;
+                if (target && !confirm('恢复计次后普通用户查询成功扣 1 次，次数不足需看广告获取，确认？')) return;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/fc-quota-switch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: target })
+                    });
+                    this.fcQuotaSwitch = !!d.enabled;
                 } catch (e) { this.adFree.error = e.message; }
             },
             async saveFcAdBonus() {

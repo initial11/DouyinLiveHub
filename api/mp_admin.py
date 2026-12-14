@@ -418,6 +418,35 @@ def init_mp_admin_api(data_service=None):
             return fail(1, str(e))
         return ok({'count': n})
 
+    @bp.route('/fc-quota-switch', methods=['GET'])
+    def fc_quota_switch_get():
+        """灯牌查询计次总开关：开=计次(看广告得次数，成功扣1)/关=审核过渡期(全部免次数直查)。"""
+        try:
+            flags = mp_mysql_store.flags_all()
+            return ok({'enabled': bool(flags.get('fc_quota_enabled', True))})
+        except Exception as e:
+            logger.error(f'fc-quota-switch 读取失败: {e}')
+            return ok({'enabled': True})
+
+    @bp.route('/fc-quota-switch', methods=['POST'])
+    def fc_quota_switch_set():
+        body = request.get_json(silent=True) or {}
+        enabled = body.get('enabled')
+        if not isinstance(enabled, bool):
+            return fail(1, '缺少 enabled 布尔值')
+        try:
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['fc_quota_enabled'] = enabled
+                mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags      # 保存后立即刷新 memo（切换即时生效）
+                _FLAGS_MEMO['ts'] = time.time()
+        except Exception as e:
+            logger.error(f'fc-quota-switch 保存失败: {e}')
+            return fail(1, str(e))
+        return ok({'enabled': enabled})
+
     @bp.route('/ad-unlock-switch', methods=['POST'])
     def set_ad_unlock_switch():
         """切换解锁总开关（过渡期=提审版本免广告放行；审核通过后锁死恢复看广告解锁）。"""

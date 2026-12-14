@@ -2064,9 +2064,17 @@ def init_mini_program_api(data_service, room_manager):
             n = 1
         return max(1, min(n, 100))
 
+    def _fc_quota_enabled():
+        """灯牌查询计次总开关（feature_flags fc_quota_enabled，缺省开）。
+        关=审核过渡期：所有用户免次数直查，不扣次不看广告。"""
+        try:
+            return bool(_load_flags().get('fc_quota_enabled', True))
+        except Exception:
+            return True
+
     @bp.route('/mini-program/fansclub/quota', methods=['GET'])
     def mp_fc_quota():
-        """当前用户查询次数余额 + 免广告标记 + 单次广告发放数。openid 由网关按 token 注入。"""
+        """当前用户查询次数余额 + 免广告标记 + 单次广告发放数 + 计次开关状态。openid 由网关按 token 注入。"""
         try:
             openid = (request.args.get('openid') or '').strip()
             if not openid:
@@ -2075,6 +2083,7 @@ def init_mini_program_api(data_service, room_manager):
                 'count': mp_mysql_store.fc_quota_get(openid),
                 'ad_free': _fc_ad_free(openid),
                 'bonus_per_ad': _fc_ad_bonus(),
+                'enabled': _fc_quota_enabled(),
             })
         except Exception as e:
             logger.error(f'/api/mini-program/fansclub/quota 失败: {e}')
@@ -2112,7 +2121,7 @@ def init_mini_program_api(data_service, room_manager):
             anchor_sec = _fc_resolve_anchor(anchor_sec, live_id)
             if not user_sec or not anchor_sec:
                 return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
-            ad_free = _fc_ad_free(openid)
+            ad_free = _fc_ad_free(openid) or not _fc_quota_enabled()
             if not ad_free and mp_mysql_store.fc_quota_get(openid) < 1:
                 return fail(1, '查询次数不足，看广告可获取次数')
             payload, err = _fc_query_upstream(user_sec, anchor_sec, live_id)
