@@ -331,3 +331,18 @@ class MpAdFreeUser(Base):
     is_permanent_free_ad = Column(Boolean, default=False, comment='是否授予永久免广告(isPermanentFreeAd)')
     create_time = Column(DateTime, nullable=True, comment='创建时间(createTime)')
     status = Column(Boolean, default=True, comment='是否启用(1启用/0停用)')
+
+
+class MpFcQuota(Base):
+    """灯牌查询次数余额（看激励视频发放，查询成功扣 1，2026-12-14）。
+    免广告账号（mp_ad_free_users 启用中）不经过本表判定。"""
+    __tablename__ = 'mp_fc_quota'
+    __table_args__ = (
+        UniqueConstraint('user_id', name='uq_fc_quota_user'),
+        {'mysql_charset': 'utf8mb4'},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    user_id = Column(String(64), nullable=False, comment='用户openid')
+    quota = Column(Integer, nullable=False, default=0, comment='剩余查询次数')
+    updated_at = Column(DateTime, nullable=True, comment='最近变动时间')

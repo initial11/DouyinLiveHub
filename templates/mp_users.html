@@ -234,6 +234,14 @@
                             <span class="bold text-ok fs-15" v-text="adUnlockToday"></span>
                             <span class="text-faint fs-12">次</span>
                         </div>
+                        <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
+                            <span class="fs-13 bold">灯牌查询·一次广告发放次数</span>
+                            <input class="input inline-edit-input" style="width:90px;" type="number" min="1" max="100"
+                                   v-model.number="fcAdBonus.input">
+                            <button class="btn btn-primary btn-sm" :disabled="fcAdBonus.saving"
+                                    @click="saveFcAdBonus">保存</button>
+                            <span class="text-faint fs-12">小程序粉丝团查询每完整观看一次激励视频发放的查询次数（1-100），查询成功扣 1 次，永久免广告用户不计次</span>
+                        </div>
                     </div>
                     <div class="card-body" style="border-bottom:1px solid var(--line-2);">
                         <div class="flex flex-wrap gap-2" style="align-items:center;">
@@ -739,6 +747,7 @@
             users: [],
             userFilter: '',
             adFree: { list: [], input: '', saving: false, error: '' },
+            fcAdBonus: { input: 1, saving: false },
             adUnlockSwitch: false,
             logs: [],
             logFilter: { openid: '', etype: '', success: 'all' },
@@ -844,16 +853,33 @@
             },
             async loadAdFree() {
                 try {
-                    const [d, s, c] = await Promise.all([
+                    const [d, s, c, b] = await Promise.all([
                         this.api('/api/mp-admin/ad-free-users'),
                         this.api('/api/mp-admin/ad-unlock-switch'),
-                        this.api('/api/mp-admin/ad-unlock-today')
+                        this.api('/api/mp-admin/ad-unlock-today'),
+                        this.api('/api/mp-admin/fc-ad-bonus')
                     ]);
                     this.adFree.list = d.list || [];
                     this.adUnlockSwitch = !!s.enabled;
                     this.adUnlockToday = c.count || 0;
+                    this.fcAdBonus.input = b.count || 1;
                     this.adFree.error = '';
                 } catch (e) { this.adFree.error = e.message; }
+            },
+            async saveFcAdBonus() {
+                const n = parseInt(this.fcAdBonus.input, 10);
+                if (!n || n < 1 || n > 100) { this.adFree.error = '次数范围 1-100'; return; }
+                this.fcAdBonus.saving = true;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/fc-ad-bonus', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ count: n })
+                    });
+                    this.fcAdBonus.input = d.count || n;
+                } catch (e) { this.adFree.error = e.message; }
+                this.fcAdBonus.saving = false;
             },
             async toggleAdUnlockSwitch() {
                 const target = !this.adUnlockSwitch;

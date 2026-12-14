@@ -1874,32 +1874,11 @@ def init_mini_program_api(data_service, room_manager):
     # 把风控越刷越久；成功结果按 (user,anchor) 缓存 60s 吸收重复点击。
     _FC_STATE = {'fail_until': 0.0, 'cache': {}}
 
-    @bp.route('/fansclub/check', methods=['GET'])
-    def fansclub_check():
-        """[自用] 查指定观众在指定主播直播间的粉丝团灯牌状态。
+    def _fc_load_cookie():
+        """灯牌查询专用 Cookie（fansclub 文件优先，回退主 cookie）；全空返回 ''。
 
-        参数：user_sec_uid=观众sec_uid（必填）；
-             anchor_sec_uid=主播sec_uid 或 live_id=直播间ID（二选一，自动解析）。
-        需后台登录 session。Cookie 由服务端自动携带。"""
-        # 鉴权：后台登录 session，或携带访问口令（HTML 查询页内嵌）
-        key = (request.args.get('key') or '').strip()
-        if not session.get('authenticated') and key != 'czfc-7k2m9x':
-            return fail(1, '未登录')
-        user_sec = (request.args.get('user_sec_uid') or '').strip()
-        anchor_sec = (request.args.get('anchor_sec_uid') or '').strip()
-        live_id = (request.args.get('live_id') or '').strip()
-        if not anchor_sec and live_id:
-            try:
-                from services.anchor_info import _load_cache
-                anchor_sec = ((_load_cache().get('secuid:' + live_id) or {}) or {}).get('sec_uid') or ''
-            except Exception:
-                anchor_sec = ''
-        if not user_sec or not anchor_sec:
-            return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
-        # 2026-10-01: 灯牌查询专用 Cookie(douyin_cookie_fansclub.txt,与主 cookie 完全隔离,
-        # 仅本接口使用,不参与任何房间监控/采集);回退主 cookie 文件。
-        # 注意新版 cookie 7000+ 字符,严禁 [:2000] 截断——sessionid 被切必被 10011 拒(实测定罪)
-        cookie = ''
+        注意新版 cookie 7000+ 字符,严禁 [:2000] 截断——sessionid 被切必被 10011 拒(实测定罪)。
+        fansclub cookie 与主 cookie 完全隔离(2026-10-01),仅灯牌查询使用,不参与房间监控/采集。"""
         for _ck_name in ('douyin_cookie_fansclub.txt', 'douyin_cookie.txt'):
             try:
                 _ck_path = os.path.join(os.path.dirname(os.path.dirname(
@@ -1907,18 +1886,35 @@ def init_mini_program_api(data_service, room_manager):
                 with open(_ck_path, encoding='utf-8') as f:
                     cookie = f.read().strip()
                 if cookie:
-                    break
+                    return cookie
             except Exception:
                 continue
+        return ''
+
+    def _fc_resolve_anchor(anchor_sec, live_id):
+        """主播参数解析：贴了 sec 直接用；只有 live_id 时从 anchor_info 缓存解析 sec。"""
+        if anchor_sec or not live_id:
+            return anchor_sec
+        try:
+            from services.anchor_info import _load_cache
+            return ((_load_cache().get('secuid:' + str(live_id)) or {}) or {}).get('sec_uid') or ''
+        except Exception:
+            return ''
+
+    def _fc_query_upstream(user_sec, anchor_sec, live_id):
+        """灯牌查询上游（key 端点与小程序端点共用）。含风控冷却与 60s 结果缓存。
+
+        成功返回 (payload, '')；失败返回 (None, errmsg)。"""
+        cookie = _fc_load_cookie()
         if not cookie:
-            return fail(1, '维护中')
+            return None, '维护中'
         _ckey = (user_sec, anchor_sec)
         _now = time.time()
         if _now < _FC_STATE['fail_until']:
-            return fail(1, '抖音接口繁忙，请1分钟后再试')
+            return None, '抖音接口繁忙，请1分钟后再试'
         _cached = _FC_STATE['cache'].get(_ckey)
         if _cached and _now - _cached[1] < 60:
-            return ok(_cached[0])
+            return _cached[0], ''
         try:
             r = requests.get(
                 'https://live.douyin.com/webcast/user/profile/',
@@ -1932,12 +1928,12 @@ def init_mini_program_api(data_service, room_manager):
             except Exception:
                 _FC_STATE['fail_until'] = _now + 60
                 logger.warning(f'fansclub check 上游非JSON: HTTP {r.status_code} len={len(r.content)}')
-                return fail(1, '抖音接口繁忙，请稍后再试')
+                return None, '抖音接口繁忙，请稍后再试'
             if int(_j.get('status_code') or 0) != 0:
                 _FC_STATE['fail_until'] = _now + 60
                 logger.warning(f'fansclub check 上游拒绝: status_code={_j.get("status_code")} '
                                f'prompts={(((_j.get("data") or {}).get("prompts")) or "")[:60]}')
-                return fail(1, '抖音接口繁忙，请稍后再试')
+                return None, '抖音接口繁忙，请稍后再试'
             data = (_j.get('data') or {})
             ud = (data.get('user_data') or {})
             up = (data.get('user_profile') or {})
@@ -2024,10 +2020,116 @@ def init_mini_program_api(data_service, room_manager):
             if len(_FC_STATE['cache']) > 200:
                 _FC_STATE['cache'].clear()
             _FC_STATE['cache'][_ckey] = (payload, _now)
-            return ok(payload)
+            return payload, ''
         except Exception as e:
             logger.warning(f'fansclub check 失败: {e}')
-            return fail(1, '查询失败')
+            return None, '查询失败'
+
+    @bp.route('/fansclub/check', methods=['GET'])
+    def fansclub_check():
+        """[自用] 查指定观众在指定主播直播间的粉丝团灯牌状态（HTML 查询页/口令鉴权，不计数）。
+
+        参数：user_sec_uid=观众sec_uid（必填）；
+             anchor_sec_uid=主播sec_uid 或 live_id=直播间ID（二选一，自动解析）。
+        需后台登录 session。Cookie 由服务端自动携带。"""
+        key = (request.args.get('key') or '').strip()
+        if not session.get('authenticated') and key != 'czfc-7k2m9x':
+            return fail(1, '未登录')
+        user_sec = (request.args.get('user_sec_uid') or '').strip()
+        anchor_sec = (request.args.get('anchor_sec_uid') or '').strip()
+        live_id = (request.args.get('live_id') or '').strip()
+        anchor_sec = _fc_resolve_anchor(anchor_sec, live_id)
+        if not user_sec or not anchor_sec:
+            return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
+        payload, err = _fc_query_upstream(user_sec, anchor_sec, live_id)
+        if err:
+            return fail(1, err)
+        return ok(payload)
+
+    # ---- 灯牌查询次数（2026-12-14：看激励视频发放，查询成功扣 1，免广告账号直查）----
+
+    def _fc_ad_free(openid):
+        """永久免广告判定：status=1 且 is_permanent_free_ad=1（与贡献榜判定口径一致）。"""
+        try:
+            rec = mp_mysql_store.ad_free_get(openid) or {}
+            return bool(rec.get('status')) and bool(rec.get('is_permanent_free_ad'))
+        except Exception:
+            return False
+
+    def _fc_ad_bonus():
+        """一次广告发放的查询次数（后台可配，feature_flags fc_ad_bonus，缺省 1）。"""
+        try:
+            n = int(_load_flags().get('fc_ad_bonus', 1))
+        except Exception:
+            n = 1
+        return max(1, min(n, 100))
+
+    @bp.route('/mini-program/fansclub/quota', methods=['GET'])
+    def mp_fc_quota():
+        """当前用户查询次数余额 + 免广告标记 + 单次广告发放数。openid 由网关按 token 注入。"""
+        try:
+            openid = (request.args.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '未登录')
+            return ok({
+                'count': mp_mysql_store.fc_quota_get(openid),
+                'ad_free': _fc_ad_free(openid),
+                'bonus_per_ad': _fc_ad_bonus(),
+            })
+        except Exception as e:
+            logger.error(f'/api/mini-program/fansclub/quota 失败: {e}')
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/fansclub/ad-reward', methods=['POST'])
+    def mp_fc_ad_reward():
+        """完整观看激励视频后回传：发放 _fc_ad_bonus 次查询次数。openid 由网关按 token 定版。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '未登录')
+            gained = _fc_ad_bonus()
+            count = mp_mysql_store.fc_quota_add(openid, gained)
+            logger.info(f'[灯牌查询] 广告发放 openid={openid[:6]}… +{gained} 余额={count}')
+            return ok({'gained': gained, 'count': count})
+        except Exception as e:
+            logger.error(f'/api/mini-program/fansclub/ad-reward 失败: {e}')
+            return fail(1, '服务器开小差了，请稍后重试')
+
+    @bp.route('/mini-program/fansclub/check', methods=['POST'])
+    def mp_fc_check():
+        """小程序灯牌查询：免广告账号直查不计次；普通用户查询成功扣 1 次（失败/风控不扣）。
+
+        参数：user_sec_uid +（anchor_sec_uid | live_id）。openid 由网关按 token 定版。"""
+        try:
+            body = request.get_json(silent=True) or {}
+            openid = (body.get('openid') or '').strip()
+            if not openid:
+                return fail(1, '未登录')
+            user_sec = (body.get('user_sec_uid') or '').strip()
+            anchor_sec = (body.get('anchor_sec_uid') or '').strip()
+            live_id = (body.get('live_id') or '').strip()
+            anchor_sec = _fc_resolve_anchor(anchor_sec, live_id)
+            if not user_sec or not anchor_sec:
+                return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
+            ad_free = _fc_ad_free(openid)
+            if not ad_free and mp_mysql_store.fc_quota_get(openid) < 1:
+                return fail(1, '查询次数不足，看广告可获取次数')
+            payload, err = _fc_query_upstream(user_sec, anchor_sec, live_id)
+            if err:
+                return fail(1, err)
+            # 查询成功才扣次数；并发下恰好扣空时放行本次结果（对用户从宽）
+            count = None
+            if not ad_free:
+                left = mp_mysql_store.fc_quota_consume(openid)
+                count = left if left is not None else 0
+            out = dict(payload)
+            out['ad_free'] = ad_free
+            out['count'] = count
+            return ok(out)
+        except Exception as e:
+            logger.error(f'/api/mini-program/fansclub/check 失败: {e}')
+            return fail(1, '服务器开小差了，请稍后重试')
 
     @bp.route('/mini-program/subscribe/state', methods=['GET'])
     def mini_program_subscribe_state():

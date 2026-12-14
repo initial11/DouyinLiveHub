@@ -384,6 +384,40 @@ def init_mp_admin_api(data_service=None):
         from api.mini_program import ad_unlock_enabled
         return ok({'enabled': ad_unlock_enabled()})
 
+    # ---- 灯牌查询次数：一次广告发放数（2026-12-14，feature_flags fc_ad_bonus）----
+
+    @bp.route('/fc-ad-bonus', methods=['GET'])
+    def fc_ad_bonus_get():
+        try:
+            flags = mp_mysql_store.flags_all()
+            return ok({'count': max(1, int(flags.get('fc_ad_bonus', 1) or 1))})
+        except Exception as e:
+            logger.error(f'fc-ad-bonus 读取失败: {e}')
+            return ok({'count': 1})
+
+    @bp.route('/fc-ad-bonus', methods=['POST'])
+    def fc_ad_bonus_set():
+        """设置灯牌查询看一次广告发放的查询次数（1-100）。"""
+        body = request.get_json(silent=True) or {}
+        try:
+            n = int(body.get('count'))
+        except (TypeError, ValueError):
+            return fail(1, '次数必须是整数')
+        if not (1 <= n <= 100):
+            return fail(1, '次数范围 1-100')
+        try:
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['fc_ad_bonus'] = n
+                mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags      # 保存后立即刷新 memo（切换即时生效）
+                _FLAGS_MEMO['ts'] = time.time()
+        except Exception as e:
+            logger.error(f'fc-ad-bonus 保存失败: {e}')
+            return fail(1, str(e))
+        return ok({'count': n})
+
     @bp.route('/ad-unlock-switch', methods=['POST'])
     def set_ad_unlock_switch():
         """切换解锁总开关（过渡期=提审版本免广告放行；审核通过后锁死恢复看广告解锁）。"""

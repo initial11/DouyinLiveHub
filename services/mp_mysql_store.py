@@ -24,13 +24,13 @@ from sqlalchemy.exc import IntegrityError
 import config
 from models.database import (
     Base, MpUser, MpKv, MpBehaviorEvent, MpPushLog,
-    MpAdSessionUnlock, MpAdFreeUser, LiveSession, get_china_now,
+    MpAdSessionUnlock, MpAdFreeUser, MpFcQuota, LiveSession, get_china_now,
 )
 
 _ENGINE = None
 _TABLES = (
     MpUser.__table__, MpKv.__table__, MpBehaviorEvent.__table__, MpPushLog.__table__,
-    MpAdSessionUnlock.__table__, MpAdFreeUser.__table__,
+    MpAdSessionUnlock.__table__, MpAdFreeUser.__table__, MpFcQuota.__table__,
 )
 
 # mp_users 已知列 -> 读取缺省值（与原 JSON 时代各调用方 .get() 的隐含默认一致）
@@ -533,3 +533,48 @@ def ad_free_list():
     with Session(_engine()) as s:
         rows = s.query(MpAdFreeUser).order_by(MpAdFreeUser.id.desc()).all()
         return [_ad_free_row_dict(r) for r in rows]
+
+
+# ---- 灯牌查询次数（2026-12-14：看激励视频发放，查询成功扣 1，免广告账号直查）----
+
+def fc_quota_get(user_id):
+    """查用户剩余灯牌查询次数；无行返回 0。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .first())
+        return int(row.quota or 0) if row is not None else 0
+
+
+def fc_quota_add(user_id, n):
+    """发放 n 次查询次数（无行则建行）。返回发放后的余额。"""
+    n = max(0, int(n))
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .with_for_update()
+               .first())
+        if row is None:
+            row = MpFcQuota(user_id=str(user_id), quota=0,
+                            updated_at=get_china_now())
+            s.add(row)
+        row.quota = int(row.quota or 0) + n
+        row.updated_at = get_china_now()
+        s.commit()
+        return int(row.quota)
+
+
+def fc_quota_consume(user_id):
+    """原子扣减 1 次（quota>=1 才扣）。返回剩余次数；次数不足返回 None。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id),
+                       MpFcQuota.quota >= 1)
+               .with_for_update()
+               .first())
+        if row is None:
+            return None
+        row.quota = int(row.quota) - 1
+        row.updated_at = get_china_now()
+        s.commit()
+        return int(row.quota)
