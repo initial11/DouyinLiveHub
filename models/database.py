@@ -346,3 +346,7 @@ class MpFcQuota(Base):
     user_id = Column(String(64), nullable=False, comment='用户openid')
     quota = Column(Integer, nullable=False, default=0, comment='剩余查询次数')
     updated_at = Column(DateTime, nullable=True, comment='最近变动时间')
+    ad_reward_date = Column(String(10), nullable=True, comment='当日广告奖励计数所属日期(YYYY-MM-DD,北京时区)')
+    ad_reward_count = Column(Integer, nullable=False, default=0, comment='当日已领取广告奖励次数')
+    free_date = Column(String(10), nullable=True, comment='当日免费查询计数所属日期(YYYY-MM-DD,北京时区)')
+    free_used_count = Column(Integer, nullable=False, default=0, comment='当日已用免费查询次数')

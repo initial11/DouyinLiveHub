@@ -17,7 +17,7 @@ tool_unlocked 两次事故的根治）。
 """
 import time
 
-from sqlalchemy import create_engine, func as sa_func
+from sqlalchemy import create_engine, func as sa_func, text as sa_text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -55,6 +55,18 @@ def _engine():
         _ENGINE = create_engine(config.DATABASE_URL, pool_pre_ping=True, pool_recycle=1800)
         # 只建本模块的表，不碰监控数据表（create_all 幂等）
         Base.metadata.create_all(bind=_ENGINE, tables=list(_TABLES))
+        # 老表补列（2026-12-14 广告奖励单日上限），幂等：列已存在时忽略报错
+        for _ddl in (
+            "ALTER TABLE mp_fc_quota ADD COLUMN ad_reward_date VARCHAR(10) NULL COMMENT '当日广告奖励计数日期'",
+            "ALTER TABLE mp_fc_quota ADD COLUMN ad_reward_count INT NOT NULL DEFAULT 0 COMMENT '当日已领取广告奖励次数'",
+            "ALTER TABLE mp_fc_quota ADD COLUMN free_date VARCHAR(10) NULL COMMENT '当日免费查询计数日期'",
+            "ALTER TABLE mp_fc_quota ADD COLUMN free_used_count INT NOT NULL DEFAULT 0 COMMENT '当日已用免费查询次数'",
+        ):
+            try:
+                with _ENGINE.begin() as _c:
+                    _c.execute(sa_text(_ddl))
+            except Exception:
+                pass
     return _ENGINE
 
 
@@ -578,3 +590,92 @@ def fc_quota_consume(user_id):
         row.updated_at = get_china_now()
         s.commit()
         return int(row.quota)
+
+
+def _fc_daily_key():
+    """当日日期（北京时区），用于广告奖励计数滚动。"""
+    return get_china_now().strftime('%Y-%m-%d')
+
+
+def fc_ad_reward_try(user_id, daily_limit):
+    """单日广告奖励计数 +1 并判断是否超限（行锁原子操作，日期按北京时区滚动）。
+
+    成功返回 (True, 今日剩余可领次数)；已达上限返回 (False, 0)。
+    daily_limit <= 0 视为不限制。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .with_for_update()
+               .first())
+        if row is None:
+            row = MpFcQuota(user_id=str(user_id), quota=0,
+                            ad_reward_date=_fc_daily_key(), ad_reward_count=0,
+                            updated_at=get_china_now())
+            s.add(row)
+        today = _fc_daily_key()
+        if (row.ad_reward_date or '') != today:
+            row.ad_reward_date = today
+            row.ad_reward_count = 0
+        if daily_limit and daily_limit > 0 and int(row.ad_reward_count or 0) >= daily_limit:
+            s.commit()
+            return (False, 0)
+        row.ad_reward_count = int(row.ad_reward_count or 0) + 1
+        row.updated_at = get_china_now()
+        s.commit()
+        left = -1 if (not daily_limit or daily_limit <= 0) else max(0, daily_limit - int(row.ad_reward_count))
+        return (True, left)
+
+
+def fc_ad_reward_left(user_id, daily_limit):
+    """今日还剩多少次广告奖励可领；daily_limit <=0 表示不限，返回 -1。"""
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .first())
+        if row is None or (row.ad_reward_date or '') != _fc_daily_key():
+            return -1 if (not daily_limit or daily_limit <= 0) else (daily_limit or -1)
+        used = int(row.ad_reward_count or 0)
+        if not daily_limit or daily_limit <= 0:
+            return -1
+        return max(0, daily_limit - used)
+
+
+def fc_free_left(user_id, daily_free):
+    """今日还剩几次免费查询；无行/跨天视为未用满，返回 daily_free。"""
+    if not daily_free or daily_free <= 0:
+        return 0
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .first())
+        used = 0
+        if row is not None and (row.free_date or '') == _fc_daily_key():
+            used = int(row.free_used_count or 0)
+        return max(0, daily_free - used)
+
+
+def fc_free_try(user_id, daily_free):
+    """占用一次当日免费查询（行锁原子）。成功 True，额度耗尽 False。"""
+    if not daily_free or daily_free <= 0:
+        return False
+    with Session(_engine()) as s:
+        row = (s.query(MpFcQuota)
+               .filter(MpFcQuota.user_id == str(user_id))
+               .with_for_update()
+               .first())
+        if row is None:
+            row = MpFcQuota(user_id=str(user_id), quota=0,
+                            free_date=_fc_daily_key(), free_used_count=0,
+                            updated_at=get_china_now())
+            s.add(row)
+        today = _fc_daily_key()
+        if (row.free_date or '') != today:
+            row.free_date = today
+            row.free_used_count = 0
+        if int(row.free_used_count or 0) >= daily_free:
+            s.commit()
+            return False
+        row.free_used_count = int(row.free_used_count or 0) + 1
+        row.updated_at = get_china_now()
+        s.commit()
+        return True

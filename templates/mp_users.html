@@ -250,6 +250,22 @@
                                     @click="saveFcAdBonus">保存</button>
                             <span class="text-faint fs-12">小程序粉丝团查询每完整观看一次激励视频发放的查询次数（1-100），查询成功扣 1 次，永久免广告用户不计次</span>
                         </div>
+                        <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
+                            <span class="fs-13 bold">灯牌查询·单日广告奖励上限</span>
+                            <input class="input inline-edit-input" style="width:90px;" type="number" min="0" max="500"
+                                   v-model.number="fcAdDailyLimit.input">
+                            <button class="btn btn-primary btn-sm" :disabled="fcAdDailyLimit.saving"
+                                    @click="saveFcAdDailyLimit">保存</button>
+                            <span class="text-faint fs-12">每个用户每天最多领取的广告奖励次数（0=不限），超限后当天看广告不再发放，次日自动重置（北京零点）</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
+                            <span class="fs-13 bold">灯牌查询·单日免费次数</span>
+                            <input class="input inline-edit-input" style="width:90px;" type="number" min="0" max="100"
+                                   v-model.number="fcFreeDaily.input">
+                            <button class="btn btn-primary btn-sm" :disabled="fcFreeDaily.saving"
+                                    @click="saveFcFreeDaily">保存</button>
+                            <span class="text-faint fs-12">每个用户每天默认免费查询次数（0=关闭），仅当日有效不累计到明天，北京零点重置；查询顺序：免费额度 → 广告所得余额</span>
+                        </div>
                     </div>
                     <div class="card-body" style="border-bottom:1px solid var(--line-2);">
                         <div class="flex flex-wrap gap-2" style="align-items:center;">
@@ -756,6 +772,8 @@
             userFilter: '',
             adFree: { list: [], input: '', saving: false, error: '' },
             fcAdBonus: { input: 1, saving: false },
+            fcAdDailyLimit: { input: 10, saving: false },
+            fcFreeDaily: { input: 3, saving: false },
             fcQuotaSwitch: true,
             adUnlockSwitch: false,
             logs: [],
@@ -862,18 +880,22 @@
             },
             async loadAdFree() {
                 try {
-                    const [d, s, c, b, q] = await Promise.all([
+                    const [d, s, c, b, q, l, f] = await Promise.all([
                         this.api('/api/mp-admin/ad-free-users'),
                         this.api('/api/mp-admin/ad-unlock-switch'),
                         this.api('/api/mp-admin/ad-unlock-today'),
                         this.api('/api/mp-admin/fc-ad-bonus'),
-                        this.api('/api/mp-admin/fc-quota-switch')
+                        this.api('/api/mp-admin/fc-quota-switch'),
+                        this.api('/api/mp-admin/fc-ad-daily-limit'),
+                        this.api('/api/mp-admin/fc-free-daily')
                     ]);
                     this.adFree.list = d.list || [];
                     this.adUnlockSwitch = !!s.enabled;
                     this.adUnlockToday = c.count || 0;
                     this.fcAdBonus.input = b.count || 1;
                     this.fcQuotaSwitch = !!q.enabled;
+                    this.fcAdDailyLimit.input = (l.count === 0 ? 0 : (l.count || 10));
+                    this.fcFreeDaily.input = (f.count === 0 || f.count) ? f.count : 3;
                     this.adFree.error = '';
                 } catch (e) { this.adFree.error = e.message; }
             },
@@ -905,6 +927,36 @@
                     this.fcAdBonus.input = d.count || n;
                 } catch (e) { this.adFree.error = e.message; }
                 this.fcAdBonus.saving = false;
+            },
+            async saveFcAdDailyLimit() {
+                const n = parseInt(this.fcAdDailyLimit.input, 10);
+                if (isNaN(n) || n < 0 || n > 500) { this.adFree.error = '范围 0-500（0=不限）'; return; }
+                this.fcAdDailyLimit.saving = true;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/fc-ad-daily-limit', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ count: n })
+                    });
+                    this.fcAdDailyLimit.input = d.count;
+                } catch (e) { this.adFree.error = e.message; }
+                this.fcAdDailyLimit.saving = false;
+            },
+            async saveFcFreeDaily() {
+                const n = parseInt(this.fcFreeDaily.input, 10);
+                if (isNaN(n) || n < 0 || n > 100) { this.adFree.error = '范围 0-100（0=关闭）'; return; }
+                this.fcFreeDaily.saving = true;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/fc-free-daily', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ count: n })
+                    });
+                    this.fcFreeDaily.input = d.count;
+                } catch (e) { this.adFree.error = e.message; }
+                this.fcFreeDaily.saving = false;
             },
             async toggleAdUnlockSwitch() {
                 const target = !this.adUnlockSwitch;

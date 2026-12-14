@@ -2064,6 +2064,22 @@ def init_mini_program_api(data_service, room_manager):
             n = 1
         return max(1, min(n, 100))
 
+    def _fc_ad_daily_limit():
+        """每用户单日广告奖励上限（feature_flags fc_ad_daily_limit，缺省 10；<=0 不限）。"""
+        try:
+            n = int(_load_flags().get('fc_ad_daily_limit', 10))
+        except Exception:
+            n = 10
+        return min(max(n, 0), 500)
+
+    def _fc_free_daily():
+        """每用户单日免费查询次数（feature_flags fc_free_daily，缺省 3；0=关闭）。"""
+        try:
+            n = int(_load_flags().get('fc_free_daily', 3))
+        except Exception:
+            n = 3
+        return min(max(n, 0), 100)
+
     def _fc_quota_enabled():
         """灯牌查询计次总开关（feature_flags fc_quota_enabled，缺省开）。
         关=审核过渡期：所有用户免次数直查，不扣次不看广告。"""
@@ -2082,6 +2098,8 @@ def init_mini_program_api(data_service, room_manager):
             return ok({
                 'count': mp_mysql_store.fc_quota_get(openid),
                 'ad_free': _fc_ad_free(openid),
+                'ad_left_today': mp_mysql_store.fc_ad_reward_left(openid, _fc_ad_daily_limit()),
+                'free_left_today': mp_mysql_store.fc_free_left(openid, _fc_free_daily()),
                 'bonus_per_ad': _fc_ad_bonus(),
                 'enabled': _fc_quota_enabled(),
             })
@@ -2098,9 +2116,13 @@ def init_mini_program_api(data_service, room_manager):
             if not openid:
                 return fail(1, '未登录')
             gained = _fc_ad_bonus()
+            granted, ad_left = mp_mysql_store.fc_ad_reward_try(openid, _fc_ad_daily_limit())
+            if not granted:
+                logger.info(f'[灯牌查询] 广告发放超单日上限 openid={openid[:6]}…')
+                return fail(1, '今日广告奖励已达上限，明天再来看吧')
             count = mp_mysql_store.fc_quota_add(openid, gained)
-            logger.info(f'[灯牌查询] 广告发放 openid={openid[:6]}… +{gained} 余额={count}')
-            return ok({'gained': gained, 'count': count})
+            logger.info(f'[灯牌查询] 广告发放 openid={openid[:6]}… +{gained} 余额={count} 今日剩余奖励={ad_left}')
+            return ok({'gained': gained, 'count': count, 'ad_left_today': ad_left})
         except Exception as e:
             logger.error(f'/api/mini-program/fansclub/ad-reward 失败: {e}')
             return fail(1, '服务器开小差了，请稍后重试')
@@ -2122,19 +2144,36 @@ def init_mini_program_api(data_service, room_manager):
             if not user_sec or not anchor_sec:
                 return fail(1, '缺少参数：user_sec_uid 与（anchor_sec_uid 或 live_id）')
             ad_free = _fc_ad_free(openid) or not _fc_quota_enabled()
-            if not ad_free and mp_mysql_store.fc_quota_get(openid) < 1:
-                return fail(1, '查询次数不足，看广告可获取次数')
+            free_limit = _fc_free_daily()
+            use_free = False
+            if not ad_free:
+                if free_limit > 0 and mp_mysql_store.fc_free_left(openid, free_limit) > 0:
+                    use_free = True          # 先用当日免费额度，不扣余额
+                elif mp_mysql_store.fc_quota_get(openid) < 1:
+                    return fail(1, '查询次数不足，看广告可获取次数')
             payload, err = _fc_query_upstream(user_sec, anchor_sec, live_id)
             if err:
                 return fail(1, err)
-            # 查询成功才扣次数；并发下恰好扣空时放行本次结果（对用户从宽）
+            # 查询成功才占用额度（免费/扣次）；并发下恰好扣空时放行本次结果（对用户从宽）
             count = None
+            free_left = None
             if not ad_free:
-                left = mp_mysql_store.fc_quota_consume(openid)
-                count = left if left is not None else 0
+                if use_free:
+                    if mp_mysql_store.fc_free_try(openid, free_limit):
+                        free_left = mp_mysql_store.fc_free_left(openid, free_limit)
+                        count = mp_mysql_store.fc_quota_get(openid)
+                    else:
+                        # 并发下免费额度被抢完，退回扣余额
+                        left = mp_mysql_store.fc_quota_consume(openid)
+                        count = left if left is not None else 0
+                else:
+                    left = mp_mysql_store.fc_quota_consume(openid)
+                    count = left if left is not None else 0
+                free_left = mp_mysql_store.fc_free_left(openid, free_limit)
             out = dict(payload)
             out['ad_free'] = ad_free
             out['count'] = count
+            out['free_left_today'] = free_left
             return ok(out)
         except Exception as e:
             logger.error(f'/api/mini-program/fansclub/check 失败: {e}')

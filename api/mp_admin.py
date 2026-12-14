@@ -418,6 +418,71 @@ def init_mp_admin_api(data_service=None):
             return fail(1, str(e))
         return ok({'count': n})
 
+    @bp.route('/fc-ad-daily-limit', methods=['GET'])
+    def fc_ad_daily_limit_get():
+        try:
+            flags = mp_mysql_store.flags_all()
+            n = int(flags.get('fc_ad_daily_limit', 10) or 0)
+            return ok({'count': n})
+        except Exception as e:
+            logger.error(f'fc-ad-daily-limit 读取失败: {e}')
+            return ok({'count': 10})
+
+    @bp.route('/fc-ad-daily-limit', methods=['POST'])
+    def fc_ad_daily_limit_set():
+        """设置每用户单日广告奖励次数上限（0=不限，1-500）。"""
+        body = request.get_json(silent=True) or {}
+        try:
+            n = int(body.get('count'))
+        except (TypeError, ValueError):
+            return fail(1, '次数必须是整数')
+        if not (0 <= n <= 500):
+            return fail(1, '范围 0-500（0 表示不限）')
+        try:
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['fc_ad_daily_limit'] = n
+                mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags
+                _FLAGS_MEMO['ts'] = time.time()
+        except Exception as e:
+            logger.error(f'fc-ad-daily-limit 保存失败: {e}')
+            return fail(1, str(e))
+        return ok({'count': n})
+
+    @bp.route('/fc-free-daily', methods=['GET'])
+    def fc_free_daily_get():
+        try:
+            flags = mp_mysql_store.flags_all()
+            return ok({'count': max(0, int(flags.get('fc_free_daily', 3) or 0))})
+        except Exception as e:
+            logger.error(f'fc-free-daily 读取失败: {e}')
+            return ok({'count': 3})
+
+    @bp.route('/fc-free-daily', methods=['POST'])
+    def fc_free_daily_set():
+        """设置每用户单日免费查询次数（0=关闭免费，1-100）。仅当日有效，不累计。"""
+        body = request.get_json(silent=True) or {}
+        try:
+            n = int(body.get('count'))
+        except (TypeError, ValueError):
+            return fail(1, '次数必须是整数')
+        if not (0 <= n <= 100):
+            return fail(1, '范围 0-100（0 表示关闭免费额度）')
+        try:
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['fc_free_daily'] = n
+                mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags
+                _FLAGS_MEMO['ts'] = time.time()
+        except Exception as e:
+            logger.error(f'fc-free-daily 保存失败: {e}')
+            return fail(1, str(e))
+        return ok({'count': n})
+
     @bp.route('/fc-quota-switch', methods=['GET'])
     def fc_quota_switch_get():
         """灯牌查询计次总开关：开=计次(看广告得次数，成功扣1)/关=审核过渡期(全部免次数直查)。"""
