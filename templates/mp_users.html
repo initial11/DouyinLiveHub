@@ -266,6 +266,14 @@
                                     @click="saveFcFreeDaily">保存</button>
                             <span class="text-faint fs-12">每个用户每天默认免费查询次数（0=关闭），仅当日有效不累计到明天，北京零点重置；查询顺序：免费额度 → 广告所得余额</span>
                         </div>
+                        <div class="flex flex-wrap gap-2" style="align-items:center;padding-top:8px;">
+                            <span class="fs-13 bold">灯牌查询·用户次数余额上限（全局）</span>
+                            <input class="input inline-edit-input" style="width:90px;" type="number" min="0" max="9999"
+                                   v-model.number="fcQuotaCap.input">
+                            <button class="btn btn-primary btn-sm" :disabled="fcQuotaCap.saving"
+                                    @click="saveFcQuotaCap">保存</button>
+                            <span class="text-faint fs-12">所有用户的查询次数余额统一封顶（0=不上限），看广告超出上限的部分不发放，已发放的不回收</span>
+                        </div>
                     </div>
                     <div class="card-body" style="border-bottom:1px solid var(--line-2);">
                         <div class="flex flex-wrap gap-2" style="align-items:center;">
@@ -774,6 +782,7 @@
             fcAdBonus: { input: 1, saving: false },
             fcAdDailyLimit: { input: 10, saving: false },
             fcFreeDaily: { input: 3, saving: false },
+            fcQuotaCap: { input: 0, saving: false },
             fcQuotaSwitch: true,
             adUnlockSwitch: false,
             logs: [],
@@ -880,14 +889,15 @@
             },
             async loadAdFree() {
                 try {
-                    const [d, s, c, b, q, l, f] = await Promise.all([
+                    const [d, s, c, b, q, l, f, cap] = await Promise.all([
                         this.api('/api/mp-admin/ad-free-users'),
                         this.api('/api/mp-admin/ad-unlock-switch'),
                         this.api('/api/mp-admin/ad-unlock-today'),
                         this.api('/api/mp-admin/fc-ad-bonus'),
                         this.api('/api/mp-admin/fc-quota-switch'),
                         this.api('/api/mp-admin/fc-ad-daily-limit'),
-                        this.api('/api/mp-admin/fc-free-daily')
+                        this.api('/api/mp-admin/fc-free-daily'),
+                        this.api('/api/mp-admin/fc-quota-cap')
                     ]);
                     this.adFree.list = d.list || [];
                     this.adUnlockSwitch = !!s.enabled;
@@ -896,6 +906,7 @@
                     this.fcQuotaSwitch = !!q.enabled;
                     this.fcAdDailyLimit.input = (l.count === 0 ? 0 : (l.count || 10));
                     this.fcFreeDaily.input = (f.count === 0 || f.count) ? f.count : 3;
+                    this.fcQuotaCap.input = cap.count || 0;
                     this.adFree.error = '';
                 } catch (e) { this.adFree.error = e.message; }
             },
@@ -957,6 +968,21 @@
                     this.fcFreeDaily.input = d.count;
                 } catch (e) { this.adFree.error = e.message; }
                 this.fcFreeDaily.saving = false;
+            },
+            async saveFcQuotaCap() {
+                const n = parseInt(this.fcQuotaCap.input, 10);
+                if (isNaN(n) || n < 0 || n > 9999) { this.adFree.error = '范围 0-9999（0=不上限）'; return; }
+                this.fcQuotaCap.saving = true;
+                this.adFree.error = '';
+                try {
+                    const d = await this.api('/api/mp-admin/fc-quota-cap', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ count: n })
+                    });
+                    this.fcQuotaCap.input = d.count;
+                } catch (e) { this.adFree.error = e.message; }
+                this.fcQuotaCap.saving = false;
             },
             async toggleAdUnlockSwitch() {
                 const target = !this.adUnlockSwitch;

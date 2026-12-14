@@ -483,6 +483,38 @@ def init_mp_admin_api(data_service=None):
             return fail(1, str(e))
         return ok({'count': n})
 
+    @bp.route('/fc-quota-cap', methods=['GET'])
+    def fc_quota_cap_get():
+        try:
+            flags = mp_mysql_store.flags_all()
+            return ok({'count': max(0, int(flags.get('fc_quota_cap', 0) or 0))})
+        except Exception as e:
+            logger.error(f'fc-quota-cap 读取失败: {e}')
+            return ok({'count': 0})
+
+    @bp.route('/fc-quota-cap', methods=['POST'])
+    def fc_quota_cap_set():
+        """设置全局用户查询次数余额上限（对所有用户生效，0=不上限，1-9999）。"""
+        body = request.get_json(silent=True) or {}
+        try:
+            n = int(body.get('count'))
+        except (TypeError, ValueError):
+            return fail(1, '次数必须是整数')
+        if not (0 <= n <= 9999):
+            return fail(1, '范围 0-9999（0 表示不上限）')
+        try:
+            from api.mini_program import _FLAGS_LOCK, _FLAGS_MEMO
+            with _FLAGS_LOCK:
+                flags = mp_mysql_store.flags_all()
+                flags['fc_quota_cap'] = n
+                mp_mysql_store.flags_save(flags)
+                _FLAGS_MEMO['data'] = flags
+                _FLAGS_MEMO['ts'] = time.time()
+        except Exception as e:
+            logger.error(f'fc-quota-cap 保存失败: {e}')
+            return fail(1, str(e))
+        return ok({'count': n})
+
     @bp.route('/fc-quota-switch', methods=['GET'])
     def fc_quota_switch_get():
         """灯牌查询计次总开关：开=计次(看广告得次数，成功扣1)/关=审核过渡期(全部免次数直查)。"""

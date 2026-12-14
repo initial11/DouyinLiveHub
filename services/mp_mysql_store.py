@@ -558,9 +558,12 @@ def fc_quota_get(user_id):
         return int(row.quota or 0) if row is not None else 0
 
 
-def fc_quota_add(user_id, n):
-    """发放 n 次查询次数（无行则建行）。返回发放后的余额。"""
+def fc_quota_add(user_id, n, cap=0):
+    """发放 n 次查询次数（无行则建行）。cap>0 时余额封顶（超出部分不发放）。
+
+    返回 (发放后余额, 实际发放数)。"""
     n = max(0, int(n))
+    cap = max(0, int(cap or 0))
     with Session(_engine()) as s:
         row = (s.query(MpFcQuota)
                .filter(MpFcQuota.user_id == str(user_id))
@@ -570,10 +573,14 @@ def fc_quota_add(user_id, n):
             row = MpFcQuota(user_id=str(user_id), quota=0,
                             updated_at=get_china_now())
             s.add(row)
-        row.quota = int(row.quota or 0) + n
+        old = int(row.quota or 0)
+        new_quota = old + n
+        if cap > 0 and new_quota > cap:
+            new_quota = cap
+        row.quota = new_quota
         row.updated_at = get_china_now()
         s.commit()
-        return int(row.quota)
+        return (int(row.quota), int(row.quota) - old)
 
 
 def fc_quota_consume(user_id):

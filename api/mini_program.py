@@ -2080,6 +2080,14 @@ def init_mini_program_api(data_service, room_manager):
             n = 3
         return min(max(n, 0), 100)
 
+    def _fc_quota_cap():
+        """单用户查询次数余额上限（feature_flags fc_quota_cap，缺省 0=不上限）。"""
+        try:
+            n = int(_load_flags().get('fc_quota_cap', 0))
+        except Exception:
+            n = 0
+        return min(max(n, 0), 9999)
+
     def _fc_quota_enabled():
         """灯牌查询计次总开关（feature_flags fc_quota_enabled，缺省开）。
         关=审核过渡期：所有用户免次数直查，不扣次不看广告。"""
@@ -2120,9 +2128,9 @@ def init_mini_program_api(data_service, room_manager):
             if not granted:
                 logger.info(f'[灯牌查询] 广告发放超单日上限 openid={openid[:6]}…')
                 return fail(1, '今日广告奖励已达上限，明天再来看吧')
-            count = mp_mysql_store.fc_quota_add(openid, gained)
-            logger.info(f'[灯牌查询] 广告发放 openid={openid[:6]}… +{gained} 余额={count} 今日剩余奖励={ad_left}')
-            return ok({'gained': gained, 'count': count, 'ad_left_today': ad_left})
+            count, gained_actual = mp_mysql_store.fc_quota_add(openid, gained, cap=_fc_quota_cap())
+            logger.info(f'[灯牌查询] 广告发放 openid={openid[:6]}… +{gained_actual} 余额={count} 今日剩余奖励={ad_left}')
+            return ok({'gained': gained_actual, 'count': count, 'ad_left_today': ad_left})
         except Exception as e:
             logger.error(f'/api/mini-program/fansclub/ad-reward 失败: {e}')
             return fail(1, '服务器开小差了，请稍后重试')
