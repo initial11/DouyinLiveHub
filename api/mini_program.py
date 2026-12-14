@@ -2110,6 +2110,7 @@ def init_mini_program_api(data_service, room_manager):
                 'free_left_today': mp_mysql_store.fc_free_left(openid, _fc_free_daily()),
                 'bonus_per_ad': _fc_ad_bonus(),
                 'enabled': _fc_quota_enabled(),
+                'quota_cap': _fc_quota_cap(),
             })
         except Exception as e:
             logger.error(f'/api/mini-program/fansclub/quota 失败: {e}')
@@ -2123,6 +2124,11 @@ def init_mini_program_api(data_service, room_manager):
             openid = (body.get('openid') or '').strip()
             if not openid:
                 return fail(1, '未登录')
+            # 余额已达全局上限时不让看广告：先拦截，避免白看广告还占当日奖励名额
+            cap = _fc_quota_cap()
+            if cap > 0 and mp_mysql_store.fc_quota_get(openid) >= cap:
+                logger.info(f'[灯牌查询] 广告发放拦截：余额已达上限 openid={openid[:6]}… cap={cap}')
+                return fail(1, '已到次数上限，先消耗一些再来获取吧')
             gained = _fc_ad_bonus()
             granted, ad_left = mp_mysql_store.fc_ad_reward_try(openid, _fc_ad_daily_limit())
             if not granted:
