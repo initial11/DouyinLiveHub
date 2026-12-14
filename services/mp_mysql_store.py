@@ -113,10 +113,21 @@ def _apply_user_rec(row, rec):
             extra[k] = v
     row.user_token = str(known.get('user_token') or row.user_token or '')
     row.nickname = str(known.get('nickname') or row.nickname or '')
-    row.types = list(known.get('types') or row.types or [])
+    if 'types' in known:
+        row.types = list(known['types'] or [])
+    elif row.types is None:
+        row.types = []
     cc = known.get('credit_count')
     row.credit_count = int(cc if cc is not None else row.credit_count or 0)
-    row.subscribed_ids = list(known.get('subscribed_ids') or row.subscribed_ids or [])
+    # 2026-12-14 修复「最后一个订阅主播取消不了」：原先写法
+    # `list(known.get('subscribed_ids') or row.subscribed_ids or [])` 把空列表 [] 当成
+    # "未传"而回落旧值——用户把最后一个传媒主播取消后新值正是 []，落库仍保留旧列表。
+    # types 同理（关闭最后一类提醒也清不掉）。改为按 key 是否出现判断：
+    # rec 带了该 key 就以它为准（含空列表），没带才保留行现值（兼容增量写调用方）。
+    if 'subscribed_ids' in known:
+        row.subscribed_ids = list(known['subscribed_ids'] or [])
+    elif row.subscribed_ids is None:
+        row.subscribed_ids = []
     row.only_home_streamers = bool(known.get('only_home_streamers', row.only_home_streamers))
     row.dnd_mode = bool(known.get('dnd_mode', row.dnd_mode))
     row.dnd_start = str(known.get('dnd_start') or row.dnd_start or '22:00')
