@@ -1869,6 +1869,11 @@ def init_mini_program_api(data_service, room_manager):
 
     _ANCHOR_NICK_CACHE = {}
 
+    # 灯牌查询上游保护（12-14）：抖音风控时返回空body或10011"当前服务繁忙"，
+    # 此时进入 60s 全局冷却——冷却内直接回话不再打抖音，避免查询页反复刷新
+    # 把风控越刷越久；成功结果按 (user,anchor) 缓存 60s 吸收重复点击。
+    _FC_STATE = {'fail_until': 0.0, 'cache': {}}
+
     @bp.route('/fansclub/check', methods=['GET'])
     def fansclub_check():
         """[自用] 查指定观众在指定主播直播间的粉丝团灯牌状态。
@@ -1907,6 +1912,13 @@ def init_mini_program_api(data_service, room_manager):
                 continue
         if not cookie:
             return fail(1, '维护中')
+        _ckey = (user_sec, anchor_sec)
+        _now = time.time()
+        if _now < _FC_STATE['fail_until']:
+            return fail(1, '抖音接口繁忙，请1分钟后再试')
+        _cached = _FC_STATE['cache'].get(_ckey)
+        if _cached and _now - _cached[1] < 60:
+            return ok(_cached[0])
         try:
             r = requests.get(
                 'https://live.douyin.com/webcast/user/profile/',
@@ -1915,7 +1927,18 @@ def init_mini_program_api(data_service, room_manager):
                 headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                          'Referer': 'https://www.douyin.com/', 'Cookie': cookie},
                 timeout=(3, 8))
-            data = ((r.json() or {}).get('data') or {})
+            try:
+                _j = r.json()
+            except Exception:
+                _FC_STATE['fail_until'] = _now + 60
+                logger.warning(f'fansclub check 上游非JSON: HTTP {r.status_code} len={len(r.content)}')
+                return fail(1, '抖音接口繁忙，请稍后再试')
+            if int(_j.get('status_code') or 0) != 0:
+                _FC_STATE['fail_until'] = _now + 60
+                logger.warning(f'fansclub check 上游拒绝: status_code={_j.get("status_code")} '
+                               f'prompts={(((_j.get("data") or {}).get("prompts")) or "")[:60]}')
+                return fail(1, '抖音接口繁忙，请稍后再试')
+            data = (_j.get('data') or {})
             ud = (data.get('user_data') or {})
             up = (data.get('user_profile') or {})
             bi = (up.get('base_info') or {})
@@ -1984,7 +2007,7 @@ def init_mini_program_api(data_service, room_manager):
                 anchor_nickname = rec[0]
             except Exception:
                 anchor_nickname = ''
-            return ok({
+            payload = {
                 'joined': joined,
                 'fans_club_status': int(fc.get('user_fans_club_status') or 0),
                 'anchor_nickname': anchor_nickname,
@@ -1997,7 +2020,11 @@ def init_mini_program_api(data_service, room_manager):
                 'honor_level': honor_level,
                 'is_member': is_member,
                 'member_icon': member_icon,
-            })
+            }
+            if len(_FC_STATE['cache']) > 200:
+                _FC_STATE['cache'].clear()
+            _FC_STATE['cache'][_ckey] = (payload, _now)
+            return ok(payload)
         except Exception as e:
             logger.warning(f'fansclub check 失败: {e}')
             return fail(1, '查询失败')
